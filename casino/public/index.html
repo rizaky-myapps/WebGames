@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Casino · Roulette américaine</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- Connexion -->
+<section id="login-view" class="login" hidden>
+ <form id="login-form" class="login-card" autocomplete="on">
+  <h1>Casino</h1>
+  <p class="mute">Roulette américaine · accès réservé</p>
+  <label for="login-user">Nom d'utilisateur</label>
+  <input id="login-user" name="username" autocomplete="username" required>
+  <label for="login-pass">Mot de passe</label>
+  <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
+  <button type="submit" class="primary">Se connecter</button>
+  <p class="err" id="login-err" role="alert"></p>
+ </form>
+</section>
+
+<!-- Application -->
+<div id="app" hidden>
+ <header class="top">
+  <div class="wrap toprow">
+   <strong class="brand">Casino</strong>
+   <nav class="row" aria-label="Menu">
+    <button type="button" class="tab" data-view="table">Roulette</button>
+    <button type="button" class="tab" data-view="users" id="nav-users" hidden>Utilisateurs</button>
+    <button type="button" class="tab" data-view="account">Mon compte</button>
+    <span id="who" class="who"></span>
+    <button type="button" id="logout">Déconnexion</button>
+   </nav>
+  </div>
+ </header>
+
+ <!-- Vue roulette -->
+ <div id="view-table" class="view" hidden>
+  <section class="band red">
+   <div class="wrap">
+    <h1>Roulette américaine</h1>
+    <div class="row controls">
+     <div><label for="table-select">Table</label><select id="table-select"></select></div>
+     <div><label for="table-name">Nom de la table</label><input id="table-name" maxlength="40" autocomplete="off"></div>
+     <div><label class="ghost">&nbsp;</label><button type="button" id="table-new">Nouvelle table</button></div>
+     <div class="admin-only" hidden><label class="ghost">&nbsp;</label><button type="button" id="table-clear">Vider la table</button></div>
+     <div class="admin-only" hidden><label class="ghost">&nbsp;</label><button type="button" id="table-delete">Supprimer la table</button></div>
+    </div>
+   </div>
+  </section>
+
+  <section class="band">
+   <div class="wrap main-grid">
+    <div>
+     <div class="entry">
+      <div class="last-box" aria-live="polite">
+       <span class="mute">Dernier numéro sorti</span>
+       <div class="last-row">
+        <span id="last-chip" class="chip xl empty">–</span>
+        <div><strong id="last-color">Aucun tour noté</strong><small id="last-meta" class="mute"></small></div>
+       </div>
+      </div>
+      <form id="spin-form" class="spin-form" autocomplete="off">
+       <label for="spin-input">Indiquer le numéro sorti</label>
+       <div class="row">
+        <input id="spin-input" inputmode="numeric" placeholder="0, 00 ou 1 à 36">
+        <button type="submit" class="primary">Ajouter</button>
+        <button type="button" id="spin-undo">Annuler le dernier</button>
+       </div>
+       <p class="err" id="spin-err" role="alert"></p>
+      </form>
+     </div>
+     <div id="board" role="group" aria-label="Tapis : clique sur le numéro sorti"></div>
+     <div class="hrow"><h3>Historique</h3><small id="count" class="mute"></small></div>
+     <ol id="hist" class="hist" aria-label="Historique, du plus récent au plus ancien"></ol>
+    </div>
+
+    <aside class="panel" aria-label="Prédiction du prochain tour">
+     <h2>Prochain tour</h2>
+     <p class="mute small">Couleur probable</p>
+     <div class="pick"><span id="pick-color" class="pick-name"></span><span id="pick-color-p" class="pick-p"></span></div>
+     <div class="bars" id="color-bars"></div>
+     <p id="basis" class="basis"></p>
+     <p class="mute small">Numéro probable</p>
+     <div class="pick"><span id="pick-num" class="chip xl">–</span><span id="pick-num-p" class="pick-p"></span></div>
+     <ol id="top" class="lst"></ol>
+     <p id="accuracy" class="basis"></p>
+    </aside>
+   </div>
+  </section>
+
+  <section class="band low">
+   <div class="wrap">
+    <h2>Les séries sur cette table</h2>
+    <p class="lead">Après une série de la même couleur (rouge ou noir), qu'est-ce qui est vraiment sorti ensuite ? Sur une roulette équitable, la couleur change 47,4 % du temps, quelle que soit la longueur de la série. Si le jeu fait changer la couleur plus souvent après une série, ce tableau le montre, et la prédiction en tient compte.</p>
+    <p id="streak-verdict" class="verdict"></p>
+    <div class="scroll">
+     <table class="stack">
+      <thead><tr><th>Série</th><th>Cas notés</th><th>La couleur change</th><th>Même couleur</th><th>Vert</th><th>Verdict</th></tr></thead>
+      <tbody id="streaks"></tbody>
+     </table>
+    </div>
+    <p class="note">Le trait gris sur chaque barre marque 47,4 %, la chance réelle de changer de couleur.</p>
+   </div>
+  </section>
+
+  <section class="band low">
+   <div class="wrap cols">
+    <div>
+     <h2>Équité des numéros</h2>
+     <p id="fairness" class="verdict"></p>
+    </div>
+    <div>
+     <h2>Les plus sortis</h2>
+     <ol id="hot" class="lst"></ol>
+    </div>
+    <div>
+     <h2>Absents depuis longtemps</h2>
+     <ol id="cold" class="lst"></ol>
+    </div>
+   </div>
+  </section>
+
+  <section class="band low">
+   <div class="wrap">
+    <h2>Comment la prédiction est calculée</h2>
+    <div class="facts">
+     <p><span class="big">Couleur</span>Elle part des chances réelles (47,4 % rouge, 47,4 % noir, 5,3 % vert). Puis elle regarde ce qui est sorti sur cette table après des séries de la même longueur que la série en cours. Plus il y a de cas notés, plus elle suit ce que la table a vraiment fait.</p>
+     <p><span class="big">Numéro</span>Chance de la couleur prédite multipliée par la part de chaque numéro dans sa couleur. Tant qu'il y a peu de tours, chaque numéro reste proche de 2,63 % (1 sur 38).</p>
+     <p><span class="big">Vérification</span>Avant chaque tour ajouté, le site enregistre sa prédiction. Le taux de réussite affiché montre si elle fait mieux que le hasard sur ta table.</p>
+    </div>
+   </div>
+  </section>
+ </div>
+
+ <!-- Vue utilisateurs (admin) -->
+ <div id="view-users" class="view" hidden>
+  <section class="band">
+   <div class="wrap narrow">
+    <h1>Utilisateurs</h1>
+    <form id="user-form" class="card" autocomplete="off">
+     <h2>Créer un compte</h2>
+     <div class="row">
+      <div class="grow"><label for="new-user">Nom d'utilisateur</label><input id="new-user" autocomplete="off" required></div>
+      <div class="grow"><label for="new-pass">Mot de passe provisoire</label><input id="new-pass" type="text" autocomplete="new-password" required minlength="8"></div>
+      <div><label class="ghost">&nbsp;</label><button type="submit" class="primary">Créer</button></div>
+     </div>
+     <p class="note">La personne devra choisir son propre mot de passe à sa première connexion.</p>
+    </form>
+    <ul id="user-list" class="users"></ul>
+   </div>
+  </section>
+ </div>
+
+ <!-- Vue compte -->
+ <div id="view-account" class="view" hidden>
+  <section class="band">
+   <div class="wrap narrow">
+    <h1>Mon compte</h1>
+    <p id="must-change" class="verdict warn" hidden>Ton mot de passe est provisoire : choisis-en un nouveau pour accéder au site.</p>
+    <form id="pass-form" class="card" autocomplete="on">
+     <h2>Changer de mot de passe</h2>
+     <input type="text" id="pass-user" autocomplete="username" hidden>
+     <label for="pass-current">Mot de passe actuel</label>
+     <input id="pass-current" type="password" autocomplete="current-password" required>
+     <label for="pass-new">Nouveau mot de passe (8 caractères minimum)</label>
+     <input id="pass-new" type="password" autocomplete="new-password" required minlength="8">
+     <label for="pass-confirm">Confirmer le nouveau mot de passe</label>
+     <input id="pass-confirm" type="password" autocomplete="new-password" required minlength="8">
+     <button type="submit" class="primary">Enregistrer</button>
+     <p class="err" id="pass-err" role="alert"></p>
+    </form>
+   </div>
+  </section>
+ </div>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>

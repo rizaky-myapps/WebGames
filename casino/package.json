@@ -1,0 +1,16 @@
+{
+  "name": "casino-roulette",
+  "version": "1.0.0",
+  "description": "Suivi de roulette américaine avec comptes utilisateurs et prédiction basée sur les séries",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "reset-admin": "node server.js --reset-admin",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED"
+}
