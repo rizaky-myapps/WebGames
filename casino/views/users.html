@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Utilisateurs · Casino</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/site.css">
+<script type="module" src="/js/users.js"></script>
+</head>
+<body>
+<header id="site-header" class="top"><div class="wrap toprow"><a class="brand" href="/tables"><img src="/img/logo.svg" alt="" width="32" height="32">Casino</a></div></header>
+<div class="layout">
+ <aside id="online" class="online" aria-label="Utilisateurs en ligne"><h2>En ligne</h2></aside>
+ <main>
+  <section class="band red">
+   <div class="wrap">
+    <h1>Utilisateurs</h1>
+    <p>Crée les comptes des joueurs. Chaque nouveau compte doit choisir son propre mot de passe à sa première connexion.</p>
+   </div>
+  </section>
+  <section class="band">
+   <div class="wrap narrow">
+    <form id="user-form" class="card" autocomplete="off">
+     <h2>Créer un compte</h2>
+     <div class="row">
+      <div class="grow"><label for="new-user">Nom d'utilisateur</label><input id="new-user" autocomplete="off" required></div>
+      <div class="grow"><label for="new-pass">Mot de passe provisoire</label><input id="new-pass" type="text" autocomplete="new-password" required minlength="8"></div>
+      <div><label class="ghost">&nbsp;</label><button type="submit" class="primary">Créer</button></div>
+     </div>
+    </form>
+    <ul id="user-list" class="people"></ul>
+   </div>
+  </section>
+ </main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

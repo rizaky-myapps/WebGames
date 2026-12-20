@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Table · Casino</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/site.css">
+<script type="module" src="/js/table.js"></script>
+</head>
+<body>
+<header id="site-header" class="top"><div class="wrap toprow"><a class="brand" href="/tables"><img src="/img/logo.svg" alt="" width="32" height="32">Casino</a></div></header>
+<div class="layout">
+ <aside id="online" class="online" aria-label="Utilisateurs en ligne"><h2>En ligne</h2></aside>
+ <main>
+  <section class="band red with-tabs">
+   <div class="wrap" id="table-head"><h1>Chargement…</h1></div>
+  </section>
+  <section class="band">
+   <div class="wrap main-grid">
+    <div>
+     <div class="entry">
+      <div class="last-box" aria-live="polite">
+       <span class="mute">Dernier numéro sorti</span>
+       <div class="last-row">
+        <span id="last-chip" class="chip xl none">–</span>
+        <div><strong id="last-color">Aucun tour noté</strong><small id="last-meta" class="mute"></small></div>
+       </div>
+      </div>
+      <form id="spin-form" class="spin-form" autocomplete="off">
+       <label for="spin-input">Indiquer le numéro sorti</label>
+       <div class="row">
+        <input id="spin-input" inputmode="numeric" placeholder="0, 00 ou 1 à 36">
+        <button type="submit" class="primary">Ajouter</button>
+        <button type="button" id="spin-undo">Annuler le dernier</button>
+       </div>
+       <p class="err" id="spin-err" role="alert"></p>
+      </form>
+     </div>
+     <div id="board" role="group" aria-label="Tapis : clique sur le numéro sorti"></div>
+     <div class="hrow"><h3>Historique</h3><small id="count" class="mute"></small></div>
+     <ol id="hist" class="hist" aria-label="Historique, du plus récent au plus ancien"></ol>
+    </div>
+
+    <aside class="panel" aria-label="Prédiction du prochain tour">
+     <h2>Prochain tour</h2>
+     <p class="mute small">Couleur probable</p>
+     <div class="pick"><span id="pick-color" class="pick-name"></span><span id="pick-color-p" class="pick-p"></span></div>
+     <div class="bars" id="color-bars"></div>
+     <p id="basis" class="basis"></p>
+     <p class="mute small">Numéro probable</p>
+     <div class="pick"><span id="pick-num" class="chip xl none">–</span><span id="pick-num-p" class="pick-p"></span></div>
+     <ol id="top" class="lst"></ol>
+     <p id="accuracy" class="basis"></p>
+    </aside>
+   </div>
+  </section>
+ </main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

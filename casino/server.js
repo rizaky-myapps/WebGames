@@ -12,7 +12,7 @@
  *   ADMIN_PASSWORD  son mot de passe (sinon un mot de passe est généré et affiché)
  *   COOKIE_SECURE   mettre 1 si le site est servi en HTTPS
  *
- * node server.js --reset-admin   donne un nouveau mot de passe au compte admin
+ * node server.js --reset-admin   donne un nouveau mot de passe provisoire au compte admin
  */
 
 const http = require('http');
@@ -20,155 +20,56 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const P = require('./lib/predict');
+const store = require('./lib/store');
+const A = require('./lib/auth');
+const X = require('./lib/access');
+const live = require('./lib/live');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
-const DB_FILE = path.join(DATA_DIR, 'db.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const COOKIE = 'casino_sid';
-const SECURE = process.env.COOKIE_SECURE === '1';
-const SESSION_MS = 7 * 24 * 3600 * 1000;
-const SPINS_SENT = 300;
+const VIEWS_DIR = path.join(__dirname, 'views');
 const MAX_SPINS = 50000;
+const MAX_TABLES_PER_USER = 50;
 const MAX_BODY = 16 * 1024;
-const USERNAME_RE = /^[A-Za-z0-9_.-]{3,32}$/;
 
-/* ---------------------------------------------------------------- stockage */
-
-let db = null;
-let saveTimer = null;
-
-function loadDb() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (fs.existsSync(DB_FILE)) {
-    db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-  } else {
-    db = { users: [], tables: [] };
-  }
-  db.users ||= [];
-  db.tables ||= [];
-}
-
-function flush() {
-  clearTimeout(saveTimer);
-  saveTimer = null;
-  const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db), { mode: 0o600 });
-  fs.renameSync(tmp, DB_FILE);
-}
-
-function save() {
-  if (!saveTimer) saveTimer = setTimeout(flush, 150);
-}
-
+const db = () => store.db();
 const newId = () => crypto.randomBytes(8).toString('hex');
 const now = () => new Date().toISOString();
 
-/* -------------------------------------------------------- mots de passe */
+/* ------------------------------------------------------------------ comptes */
 
-function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
-  return { salt, hash };
-}
-
-function checkPassword(user, password) {
-  const a = Buffer.from(user.hash, 'hex');
-  const b = crypto.scryptSync(String(password), user.salt, 64);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
-// Pour qu'un nom inconnu prenne autant de temps qu'un mauvais mot de passe.
-const DUMMY = hashPassword(crypto.randomBytes(16).toString('hex'));
-
-const passwordError = p =>
-  typeof p !== 'string' || p.length < 8 ? 'Le mot de passe doit faire au moins 8 caractères.'
-    : p.length > 200 ? 'Mot de passe trop long.' : null;
-
-const randomPassword = () => crypto.randomBytes(12).toString('base64url');
-
-const findAdmin = () => db.users.find(u => u.protected);
+const findUser = id => db().users.find(u => u.id === id) || null;
+const findAdmin = () => db().users.find(u => u.protected) || null;
+const usernameOf = id => findUser(id)?.username || 'compte supprimé';
+const publicUser = u => ({
+  id: u.id, username: u.username, role: u.role, protected: !!u.protected,
+  createdAt: u.createdAt, mustChange: !!u.mustChange
+});
 
 function ensureAdmin() {
-  if (findAdmin()) return;
-  const username = process.env.ADMIN_USER || 'admin';
-  if (!USERNAME_RE.test(username)) throw new Error('ADMIN_USER invalide (3 à 32 caractères : lettres, chiffres, _ . -)');
-  let password = process.env.ADMIN_PASSWORD;
-  const generated = !password;
-  if (generated) password = randomPassword();
-  const err = passwordError(password);
-  if (err) throw new Error('ADMIN_PASSWORD : ' + err);
-  db.users = db.users.filter(u => u.username.toLowerCase() !== username.toLowerCase());
-  db.users.unshift({
-    id: newId(), username, role: 'admin', protected: true,
-    ...hashPassword(password), createdAt: now(), mustChange: generated
-  });
-  flush();
-  console.log('\n  Compte admin créé : ' + username);
-  if (generated) {
-    console.log('  Mot de passe provisoire : ' + password);
-    console.log('  Il te sera demandé de le changer à la première connexion.\n');
+  let admin = findAdmin();
+  if (!admin) {
+    const username = process.env.ADMIN_USER || 'admin';
+    if (!A.USERNAME_RE.test(username)) throw new Error('ADMIN_USER invalide (3 à 32 caractères : lettres, chiffres, _ . -)');
+    let password = process.env.ADMIN_PASSWORD;
+    const generated = !password;
+    if (generated) password = A.randomPassword();
+    const err = A.passwordError(password);
+    if (err) throw new Error('ADMIN_PASSWORD : ' + err);
+    db().users = db().users.filter(u => u.username.toLowerCase() !== username.toLowerCase());
+    admin = { id: newId(), username, role: 'admin', protected: true, ...A.hashPassword(password), createdAt: now(), mustChange: generated };
+    db().users.unshift(admin);
+    console.log('\n  Compte admin créé : ' + username);
+    if (generated) {
+      console.log('  Mot de passe provisoire : ' + password);
+      console.log('  Il te sera demandé de le changer à la première connexion.\n');
+    }
   }
-}
-
-/* --------------------------------------------------------------- sessions */
-
-const sessions = new Map(); // jeton -> { uid, exp }
-const failures = new Map(); // ip -> { count, until }
-
-function createSession(res, uid) {
-  const token = crypto.randomBytes(32).toString('base64url');
-  sessions.set(token, { uid, exp: Date.now() + SESSION_MS });
-  setCookie(res, token, SESSION_MS / 1000);
-}
-
-function setCookie(res, value, maxAge) {
-  res.setHeader('Set-Cookie',
-    `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${SECURE ? '; Secure' : ''}`);
-}
-
-function readCookie(req) {
-  const raw = req.headers.cookie || '';
-  for (const part of raw.split(';')) {
-    const [k, ...v] = part.trim().split('=');
-    if (k === COOKIE) return v.join('=');
-  }
-  return null;
-}
-
-function currentUser(req) {
-  const token = readCookie(req);
-  if (!token) return null;
-  const s = sessions.get(token);
-  if (!s || s.exp < Date.now()) { sessions.delete(token); return null; }
-  const user = db.users.find(u => u.id === s.uid);
-  if (!user) { sessions.delete(token); return null; }
-  s.exp = Date.now() + SESSION_MS;
-  return { user, token };
-}
-
-function dropSessionsOf(uid, except) {
-  for (const [t, s] of sessions) if (s.uid === uid && t !== except) sessions.delete(t);
-}
-
-setInterval(() => {
-  const t = Date.now();
-  for (const [k, s] of sessions) if (s.exp < t) sessions.delete(k);
-  for (const [k, f] of failures) if (f.until < t) failures.delete(k);
-}, 600000).unref();
-
-const clientIp = req => req.socket.remoteAddress || '?';
-
-function tooManyFailures(ip) {
-  const f = failures.get(ip);
-  return f && f.count >= 8 && f.until > Date.now();
-}
-
-function noteFailure(ip) {
-  const f = failures.get(ip);
-  if (!f || f.until < Date.now()) failures.set(ip, { count: 1, until: Date.now() + 15 * 60000 });
-  else f.count++;
+  // Tables sans propriétaire valable (anciennes données) : confiées à l'admin.
+  for (const t of db().tables) if (!findUser(t.owner)) t.owner = admin.id;
+  store.flush();
 }
 
 /* ---------------------------------------------------------------- réponses */
@@ -176,17 +77,18 @@ function noteFailure(ip) {
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'no-referrer',
+  'Referrer-Policy': 'same-origin',
   'Content-Security-Policy': "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 };
 
 function send(res, status, body) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    ...SECURITY_HEADERS
-  });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
   res.end(body === undefined ? '' : JSON.stringify(body));
+}
+
+function redirect(res, location) {
+  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+  res.end();
 }
 
 class HttpError extends Error {
@@ -214,54 +116,46 @@ function readJson(req) {
   });
 }
 
-/* ------------------------------------------------------------- utilitaires */
+function currentUser(req) {
+  const s = A.sessionOf(req);
+  if (!s) return null;
+  const user = findUser(s.uid);
+  return user ? { user, token: s.token } : null;
+}
 
-const publicUser = u => ({
-  id: u.id, username: u.username, role: u.role, protected: !!u.protected,
-  createdAt: u.createdAt, mustChange: !!u.mustChange
-});
-
-const usernameOf = id => db.users.find(u => u.id === id)?.username || 'compte supprimé';
+/* ------------------------------------------------------------------ tables */
 
 function cleanName(v, fallback) {
   const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
   return s || fallback;
 }
 
-function getTable(id) {
-  return db.tables.find(t => t.id === id) || fail(404, 'Table introuvable.');
+const getTable = id => db().tables.find(t => t.id === id) || null;
+
+function changed(t) {
+  t.rev = (t.rev || 0) + 1;
+  store.save();
+  live.tableChanged(t);
 }
 
-const tableSummary = t => ({
-  id: t.id, name: t.name, count: t.spins.length,
-  lastAt: t.spins.length ? t.spins[t.spins.length - 1].at : null
-});
+const invitationsOf = uid =>
+  db().tables.filter(t => t.visibility === 'invite' && t.owner !== uid && X.statusOf(t, uid) === 'pending').length;
 
-function tableView(t) {
-  const nums = t.spins.map(s => s.n);
-  const scored = t.spins.filter(s => s.pc);
-  const accuracy = {
-    cases: scored.length,
-    color: scored.filter(s => s.pc === P.color(s.n)).length,
-    number: scored.filter(s => s.pn === s.n).length
-  };
-  return {
-    table: { id: t.id, name: t.name, createdAt: t.createdAt, rev: t.rev || 0 },
-    spins: t.spins.slice(-SPINS_SENT).map(s => ({
-      n: s.n, at: s.at, by: usernameOf(s.by), pc: s.pc || null, pn: s.pn ?? null
-    })),
-    analysis: P.analyze(nums),
-    accuracy
-  };
+// Met à jour le compteur d'invitations dans l'en-tête des personnes concernées.
+function notifyInvitations(uids) {
+  for (const uid of new Set(uids)) live.notifyUser(uid, 'invitations', { count: invitationsOf(uid) });
 }
+const pendingOf = t => t.members.filter(x => x.status === 'pending').map(x => x.uid);
 
-/* ------------------------------------------------------------------ routes */
+const tableView = (t, user) => X.view(t, user, usernameOf);
+
+/* -------------------------------------------------------------------- API */
 
 async function api(req, res, url) {
   const method = req.method;
   const p = url.pathname;
 
-  // Protection contre les requêtes d'autres sites
+  // Protection contre les requêtes envoyées depuis d'autres sites
   if (method !== 'GET') {
     const origin = req.headers.origin;
     if (origin) {
@@ -275,15 +169,15 @@ async function api(req, res, url) {
   }
 
   if (p === '/api/login' && method === 'POST') {
-    const ip = clientIp(req);
-    if (tooManyFailures(ip)) fail(429, 'Trop d\'essais. Réessaie dans 15 minutes.');
+    const ip = req.socket.remoteAddress || '?';
+    if (A.blocked(ip)) fail(429, 'Trop d\'essais. Réessaie dans 15 minutes.');
     const { username, password } = await readJson(req);
     const user = typeof username === 'string'
-      ? db.users.find(u => u.username.toLowerCase() === username.trim().toLowerCase()) : null;
-    const ok = user ? checkPassword(user, password ?? '') : (checkPassword(DUMMY, 'x'), false);
-    if (!ok) { noteFailure(ip); fail(401, 'Nom d\'utilisateur ou mot de passe incorrect.'); }
-    failures.delete(ip);
-    createSession(res, user.id);
+      ? db().users.find(u => u.username.toLowerCase() === username.trim().toLowerCase()) : null;
+    const ok = user ? A.checkPassword(user, password ?? '') : (A.checkPassword(A.DUMMY, 'x'), false);
+    if (!ok) { A.noteFailure(ip); fail(401, 'Nom d\'utilisateur ou mot de passe incorrect.'); }
+    A.clearFailures(ip);
+    A.createSession(res, user.id);
     return send(res, 200, { user: publicUser(user) });
   }
 
@@ -293,44 +187,60 @@ async function api(req, res, url) {
   const isAdmin = me.role === 'admin';
 
   if (p === '/api/logout' && method === 'POST') {
-    sessions.delete(auth.token);
-    setCookie(res, '', 0);
+    A.endSession(res, auth.token);
     return send(res, 200, { ok: true });
   }
 
-  if (p === '/api/me' && method === 'GET') return send(res, 200, { user: publicUser(me) });
+  if (p === '/api/me' && method === 'GET') {
+    return send(res, 200, { user: publicUser(me), invitations: invitationsOf(me.id) });
+  }
 
   if (p === '/api/me/password' && method === 'POST') {
     const { current, password } = await readJson(req);
-    if (!checkPassword(me, current ?? '')) fail(400, 'Mot de passe actuel incorrect.');
-    const err = passwordError(password);
+    if (!A.checkPassword(me, current ?? '')) fail(400, 'Mot de passe actuel incorrect.');
+    const err = A.passwordError(password);
     if (err) fail(400, err);
     if (password === current) fail(400, 'Choisis un mot de passe différent de l\'actuel.');
-    Object.assign(me, hashPassword(password), { mustChange: false });
-    dropSessionsOf(me.id, auth.token);
-    save();
+    Object.assign(me, A.hashPassword(password), { mustChange: false });
+    A.dropSessionsOf(me.id, auth.token);
+    store.save();
     return send(res, 200, { user: publicUser(me) });
   }
 
   if (me.mustChange) fail(403, 'Change ton mot de passe provisoire pour continuer.');
 
+  // Flux temps réel de l'onglet : présence en ligne, mises à jour de la table affichée, invitations.
+  if (p === '/api/stream' && method === 'GET') {
+    const id = url.searchParams.get('table');
+    const t = id ? getTable(id) : null;
+    return live.connect(req, res, me.id, t && X.canView(t, me) ? t : null, SECURITY_HEADERS);
+  }
+
+  if (p === '/api/usernames' && method === 'GET') {
+    return send(res, 200, { usernames: db().users.filter(u => u.id !== me.id).map(u => u.username).sort() });
+  }
+
   /* ---- comptes (admin) ---- */
 
   if (p === '/api/users') {
     if (!isAdmin) fail(403, 'Réservé à l\'administrateur.');
-    if (method === 'GET') return send(res, 200, { users: db.users.map(publicUser) });
+    if (method === 'GET') {
+      return send(res, 200, {
+        users: db().users.map(u => ({ ...publicUser(u), tables: db().tables.filter(t => t.owner === u.id).length }))
+      });
+    }
     if (method === 'POST') {
       const { username, password } = await readJson(req);
-      if (typeof username !== 'string' || !USERNAME_RE.test(username.trim())) {
+      if (typeof username !== 'string' || !A.USERNAME_RE.test(username.trim())) {
         fail(400, 'Nom d\'utilisateur invalide : 3 à 32 caractères (lettres, chiffres, _ . -).');
       }
       const name = username.trim();
-      if (db.users.some(u => u.username.toLowerCase() === name.toLowerCase())) fail(409, 'Ce nom d\'utilisateur existe déjà.');
-      const err = passwordError(password);
+      if (db().users.some(u => u.username.toLowerCase() === name.toLowerCase())) fail(409, 'Ce nom d\'utilisateur existe déjà.');
+      const err = A.passwordError(password);
       if (err) fail(400, err);
-      const user = { id: newId(), username: name, role: 'user', protected: false, ...hashPassword(password), createdAt: now(), mustChange: true };
-      db.users.push(user);
-      save();
+      const user = { id: newId(), username: name, role: 'user', protected: false, ...A.hashPassword(password), createdAt: now(), mustChange: true };
+      db().users.push(user);
+      store.save();
       return send(res, 201, { user: publicUser(user) });
     }
   }
@@ -338,22 +248,29 @@ async function api(req, res, url) {
   let m = p.match(/^\/api\/users\/([a-f0-9]{16})(\/password)?$/);
   if (m) {
     if (!isAdmin) fail(403, 'Réservé à l\'administrateur.');
-    const user = db.users.find(u => u.id === m[1]) || fail(404, 'Compte introuvable.');
+    const user = findUser(m[1]) || fail(404, 'Compte introuvable.');
     if (m[2] && method === 'POST') {
       if (user.protected) fail(403, 'Le mot de passe admin se change depuis « Mon compte ».');
       const { password } = await readJson(req);
-      const err = passwordError(password);
+      const err = A.passwordError(password);
       if (err) fail(400, err);
-      Object.assign(user, hashPassword(password), { mustChange: true });
-      dropSessionsOf(user.id);
-      save();
+      Object.assign(user, A.hashPassword(password), { mustChange: true });
+      A.dropSessionsOf(user.id);
+      store.save();
       return send(res, 200, { user: publicUser(user) });
     }
     if (!m[2] && method === 'DELETE') {
       if (user.protected) fail(403, 'Le compte admin ne peut pas être supprimé.');
-      db.users = db.users.filter(u => u.id !== user.id);
-      dropSessionsOf(user.id);
-      save();
+      db().users = db().users.filter(u => u.id !== user.id);
+      A.dropSessionsOf(user.id);
+      live.userRemoved(user.id);
+      for (const t of db().tables) {
+        const before = t.members.length;
+        t.members = t.members.filter(x => x.uid !== user.id);
+        if (t.owner === user.id) { t.owner = me.id; changed(t); }
+        else if (t.members.length !== before) changed(t);
+      }
+      store.save();
       return send(res, 200, { ok: true });
     }
   }
@@ -361,42 +278,68 @@ async function api(req, res, url) {
   /* ---- tables ---- */
 
   if (p === '/api/tables') {
-    if (method === 'GET') return send(res, 200, { tables: db.tables.map(tableSummary) });
+    if (method === 'GET') return send(res, 200, X.listFor(db().tables, me, usernameOf));
     if (method === 'POST') {
       const body = await readJson(req);
-      if (db.tables.length >= 200) fail(400, 'Trop de tables.');
-      const t = { id: newId(), name: cleanName(body.name, 'Table ' + (db.tables.length + 1)), createdAt: now(), createdBy: me.id, rev: 0, spins: [] };
-      db.tables.push(t);
-      save();
-      return send(res, 201, tableView(t));
+      if (db().tables.filter(t => t.owner === me.id).length >= MAX_TABLES_PER_USER) fail(400, 'Tu as atteint le nombre maximum de tables.');
+      const visibility = X.VISIBILITIES.includes(body.visibility) ? body.visibility : 'private';
+      const count = db().tables.filter(t => t.owner === me.id).length;
+      const t = { id: newId(), name: cleanName(body.name, 'Table ' + (count + 1)), owner: me.id, visibility, createdAt: now(), rev: 0, members: [], spins: [] };
+      db().tables.push(t);
+      store.save();
+      return send(res, 201, tableView(t, me));
     }
   }
 
-  m = p.match(/^\/api\/tables\/([a-f0-9]{16})(\/spins(\/last)?)?$/);
+  m = p.match(/^\/api\/invitations\/([a-f0-9]{16})\/(accept|decline)$/);
+  if (m && method === 'POST') {
+    const t = getTable(m[1]);
+    const inv = t?.members.find(x => x.uid === me.id && x.status === 'pending');
+    if (!t || !inv || t.visibility !== 'invite') fail(404, 'Invitation introuvable.');
+    if (m[2] === 'accept') { inv.status = 'accepted'; inv.joinedAt = now(); }
+    else t.members = t.members.filter(x => x !== inv);
+    changed(t);
+    notifyInvitations([me.id]);
+    return send(res, 200, { ok: true, table: X.summary(t, usernameOf, me) });
+  }
+
+  m = p.match(/^\/api\/tables\/([a-f0-9]{16})(?:\/(spins|spins\/last|invites|members\/([a-f0-9]{16})))?$/);
   if (m) {
     const t = getTable(m[1]);
+    if (!t || !X.canView(t, me)) fail(404, 'Table introuvable.');
+    const manage = X.canManage(t, me);
+    const sub = m[2] || '';
+    const needManage = () => { if (!manage) fail(403, 'Seul le propriétaire de la table peut faire ça.'); };
 
-    if (!m[2]) {
+    if (sub === '') {
       if (method === 'GET') {
-        if (url.searchParams.get('rev') === String(t.rev || 0)) return send(res, 200, { unchanged: true });
-        return send(res, 200, tableView(t));
+        if (url.searchParams.get('rev') === String(t.rev)) return send(res, 200, { unchanged: true });
+        return send(res, 200, tableView(t, me));
       }
       if (method === 'PATCH') {
+        needManage();
         const body = await readJson(req);
-        t.name = cleanName(body.name, t.name);
-        t.rev = (t.rev || 0) + 1;
-        save();
-        return send(res, 200, tableView(t));
+        if (body.name !== undefined) t.name = cleanName(body.name, t.name);
+        if (body.visibility !== undefined) {
+          if (!X.VISIBILITIES.includes(body.visibility)) fail(400, 'Type de partage inconnu.');
+          if (t.owner !== me.id) fail(403, 'Seul le propriétaire peut changer le partage.');
+          t.visibility = body.visibility;
+        }
+        changed(t);
+        notifyInvitations(pendingOf(t));
+        return send(res, 200, tableView(t, me));
       }
       if (method === 'DELETE') {
-        if (!isAdmin) fail(403, 'Seul l\'administrateur peut supprimer une table.');
-        db.tables = db.tables.filter(x => x.id !== t.id);
-        save();
+        needManage();
+        db().tables = db().tables.filter(x => x !== t);
+        store.save();
+        live.tableDeleted(t.id);
+        notifyInvitations(pendingOf(t));
         return send(res, 200, { ok: true });
       }
     }
 
-    if (m[2] && !m[3]) {
+    if (sub === 'spins') {
       if (method === 'POST') {
         const body = await readJson(req);
         const n = P.parseNumber(body.n);
@@ -404,34 +347,57 @@ async function api(req, res, url) {
         if (t.spins.length >= MAX_SPINS) fail(400, 'Cette table est pleine : crée une nouvelle table.');
         const pred = P.snapshot(t.spins.map(s => s.n));
         t.spins.push({ n, at: now(), by: me.id, pc: pred.pc, pn: pred.pn });
-        t.rev = (t.rev || 0) + 1;
-        save();
-        return send(res, 201, tableView(t));
+        changed(t);
+        return send(res, 201, tableView(t, me));
       }
       if (method === 'DELETE') {
-        if (!isAdmin) fail(403, 'Seul l\'administrateur peut vider une table.');
+        needManage();
         t.spins = [];
-        t.rev = (t.rev || 0) + 1;
-        save();
-        return send(res, 200, tableView(t));
+        changed(t);
+        return send(res, 200, tableView(t, me));
       }
     }
 
-    if (m[3] && method === 'DELETE') {
-      const lastSpin = t.spins[t.spins.length - 1];
-      if (!lastSpin) fail(400, 'Aucun tour à annuler.');
-      if (!isAdmin && lastSpin.by !== me.id) fail(403, 'Tu ne peux annuler que ton propre dernier tour.');
+    if (sub === 'spins/last' && method === 'DELETE') {
+      const last = t.spins[t.spins.length - 1];
+      if (!last) fail(400, 'Aucun tour à annuler.');
+      if (!manage && last.by !== me.id) fail(403, 'Tu ne peux annuler que ton propre dernier tour.');
       t.spins.pop();
-      t.rev = (t.rev || 0) + 1;
-      save();
-      return send(res, 200, tableView(t));
+      changed(t);
+      return send(res, 200, tableView(t, me));
+    }
+
+    if (sub === 'invites' && method === 'POST') {
+      needManage();
+      if (t.visibility !== 'invite') fail(400, 'Passe la table en « Sur invitation » pour inviter des joueurs.');
+      const { username } = await readJson(req);
+      const user = typeof username === 'string'
+        ? db().users.find(u => u.username.toLowerCase() === username.trim().toLowerCase()) : null;
+      if (!user) fail(404, 'Aucun compte ne porte ce nom.');
+      if (user.id === t.owner) fail(400, 'C\'est le propriétaire de la table.');
+      if (t.members.some(x => x.uid === user.id)) fail(409, 'Cette personne est déjà invitée ou membre.');
+      if (t.members.length >= 100) fail(400, 'Trop de membres sur cette table.');
+      t.members.push({ uid: user.id, status: 'pending', invitedBy: me.id, invitedAt: now() });
+      changed(t);
+      notifyInvitations([user.id]);
+      return send(res, 201, tableView(t, me));
+    }
+
+    if (sub.startsWith('members/') && method === 'DELETE') {
+      const uid = m[3];
+      if (uid !== me.id) needManage();
+      if (!t.members.some(x => x.uid === uid)) fail(404, 'Ce compte n\'est pas membre de la table.');
+      t.members = t.members.filter(x => x.uid !== uid);
+      changed(t);
+      notifyInvitations([uid]);
+      return send(res, 200, uid === me.id ? { ok: true, left: true } : tableView(t, me));
     }
   }
 
   fail(404, 'Route inconnue.');
 }
 
-/* --------------------------------------------------------- fichiers statiques */
+/* ------------------------------------------------------------------ pages */
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -442,20 +408,74 @@ const TYPES = {
   '.ico': 'image/x-icon'
 };
 
-function serveStatic(req, res, url) {
-  if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Méthode non autorisée.' });
-  let rel;
-  try { rel = decodeURIComponent(url.pathname); } catch { return send(res, 400, { error: 'Adresse invalide.' }); }
-  if (rel === '/') rel = '/index.html';
-  const file = path.resolve(PUBLIC_DIR, '.' + rel);
-  if (!file.startsWith(PUBLIC_DIR + path.sep) || !TYPES[path.extname(file)]) {
-    return send(res, 404, { error: 'Introuvable.' });
-  }
+function sendFile(req, res, file, status = 200) {
   fs.readFile(file, (err, data) => {
-    if (err) return send(res, 404, { error: 'Introuvable.' });
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': 'no-cache', ...SECURITY_HEADERS });
+    if (err) return sendPage(req, res, '404', 404);
+    res.writeHead(status, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': 'no-cache', ...SECURITY_HEADERS });
     res.end(req.method === 'HEAD' ? undefined : data);
   });
+}
+
+const sendPage = (req, res, name, status = 200) => {
+  fs.readFile(path.join(VIEWS_DIR, name + '.html'), (err, data) => {
+    if (err) { res.writeHead(500); return res.end('Erreur'); }
+    res.writeHead(status, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  });
+};
+
+// Adresse de retour après connexion : seulement un chemin de ce site.
+function safeNext(v) {
+  return typeof v === 'string' && /^\/(?!\/)[A-Za-z0-9/_-]*$/.test(v) && v !== '/connexion' ? v : '/tables';
+}
+
+function servePages(req, res, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Méthode non autorisée.' });
+  const p = url.pathname.replace(/\/+$/, '') || '/';
+
+  // Fichiers du site (styles, scripts, images)
+  if (/^\/(css|js|img)\//.test(p) || p === '/favicon.svg') {
+    let rel;
+    try { rel = decodeURIComponent(p); } catch { return sendPage(req, res, '404', 404); }
+    const file = path.resolve(PUBLIC_DIR, '.' + rel);
+    if (!file.startsWith(PUBLIC_DIR + path.sep) || !TYPES[path.extname(file)]) return sendPage(req, res, '404', 404);
+    return sendFile(req, res, file);
+  }
+
+  const auth = currentUser(req);
+  const me = auth?.user;
+
+  if (p === '/connexion') {
+    if (me) return redirect(res, me.mustChange ? '/compte' : safeNext(url.searchParams.get('suite')));
+    return sendPage(req, res, 'login');
+  }
+
+  const routes = [
+    [/^\/$/, null],
+    [/^\/tables$/, 'tables'],
+    [/^\/tables\/([a-f0-9]{16})$/, 'table'],
+    [/^\/tables\/([a-f0-9]{16})\/statistiques$/, 'stats'],
+    [/^\/tables\/([a-f0-9]{16})\/parametres$/, 'settings'],
+    [/^\/utilisateurs$/, 'users'],
+    [/^\/compte$/, 'account']
+  ];
+  const route = routes.find(([re]) => re.test(p));
+  if (!route) return sendPage(req, res, '404', 404);
+
+  if (!me) return redirect(res, '/connexion' + (p === '/' ? '' : '?suite=' + encodeURIComponent(p)));
+  if (me.mustChange && p !== '/compte') return redirect(res, '/compte');
+  if (p === '/') return redirect(res, '/tables');
+  if (route[1] === 'users' && me.role !== 'admin') return redirect(res, '/tables');
+
+  const tm = p.match(/^\/tables\/([a-f0-9]{16})/);
+  if (tm) {
+    const t = getTable(tm[1]);
+    if (t && !X.canView(t, me) && t.visibility === 'invite' && X.statusOf(t, me.id) === 'pending') {
+      return redirect(res, '/tables#invitations');
+    }
+    if (!t || !X.canView(t, me)) return sendPage(req, res, '404', 404);
+  }
+  return sendPage(req, res, route[1]);
 }
 
 /* ------------------------------------------------------------------ serveur */
@@ -463,8 +483,9 @@ function serveStatic(req, res, url) {
 function handler(req, res) {
   let url;
   try { url = new URL(req.url, 'http://localhost'); } catch { return send(res, 400, { error: 'Adresse invalide.' }); }
-  if (!url.pathname.startsWith('/api/')) return serveStatic(req, res, url);
+  if (!url.pathname.startsWith('/api/')) return servePages(req, res, url);
   api(req, res, url).catch(err => {
+    if (res.headersSent) return;
     if (err instanceof HttpError) return send(res, err.status, { error: err.message });
     console.error(err);
     send(res, 500, { error: 'Erreur interne du serveur.' });
@@ -472,23 +493,25 @@ function handler(req, res) {
 }
 
 function resetAdmin() {
-  loadDb();
+  store.load(DATA_DIR);
   const admin = findAdmin();
   if (!admin) { ensureAdmin(); return; }
-  const password = randomPassword();
-  Object.assign(admin, hashPassword(password), { mustChange: true });
-  flush();
+  const password = A.randomPassword();
+  Object.assign(admin, A.hashPassword(password), { mustChange: true });
+  store.flush();
   console.log(`Nouveau mot de passe provisoire pour « ${admin.username} » : ${password}`);
 }
 
 function start(port = PORT, host = HOST) {
-  loadDb();
+  store.load(DATA_DIR);
   ensureAdmin();
+  live.init({ userOf: findUser, tableOf: getTable, canView: X.canView });
   const server = http.createServer(handler);
   server.listen(port, host, () => {
     const a = server.address();
     console.log(`Casino prêt sur http://${host === '0.0.0.0' ? 'localhost' : host}:${a.port}`);
   });
+  server.on('close', () => live.closeAll());
   return server;
 }
 
@@ -497,10 +520,15 @@ if (require.main === module) {
     resetAdmin();
   } else {
     const server = start();
-    const stop = () => { if (saveTimer) flush(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 2000).unref(); };
+    const stop = () => {
+      if (store.pending()) store.flush();
+      live.closeAll();
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 2000).unref();
+    };
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
   }
 }
 
-module.exports = { start, flush };
+module.exports = { start, flush: store.flush, closeStreams: live.closeAll };

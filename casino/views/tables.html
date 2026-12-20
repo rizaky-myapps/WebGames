@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tables · Casino</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/site.css">
+<script type="module" src="/js/tables.js"></script>
+</head>
+<body>
+<header id="site-header" class="top"><div class="wrap toprow"><a class="brand" href="/tables"><img src="/img/logo.svg" alt="" width="32" height="32">Casino</a></div></header>
+<div class="layout">
+ <aside id="online" class="online" aria-label="Utilisateurs en ligne"><h2>En ligne</h2></aside>
+ <main>
+  <section class="band red">
+   <div class="wrap">
+    <h1>Tables</h1>
+    <p>Ouvre une table pour noter les numéros. Une table peut être privée, partagée sur invitation ou publique.</p>
+   </div>
+  </section>
+  <section class="band">
+   <div class="wrap">
+    <div class="section" id="invitations" hidden>
+     <div class="section-head"><h2>Invitations</h2></div>
+     <div id="invitation-list"></div>
+    </div>
+
+    <div class="section">
+     <div class="section-head"><h2>Mes tables</h2></div>
+     <div id="mine"><p class="empty">Chargement…</p></div>
+    </div>
+
+    <form id="create-form" class="card section" autocomplete="off">
+     <h2>Créer une table</h2>
+     <label for="create-name">Nom de la table</label>
+     <input id="create-name" maxlength="40" placeholder="Par exemple : Roulette du casino">
+     <label>Partage</label>
+     <div class="choices" id="create-vis" role="radiogroup" aria-label="Partage"></div>
+     <p class="note">Tu pourras changer le partage plus tard dans les paramètres de la table.</p>
+     <button type="submit" class="primary">Créer la table</button>
+    </form>
+
+    <div class="section">
+     <div class="section-head"><h2>Partagées avec moi</h2><small class="mute">Tables sur invitation que tu as acceptées</small></div>
+     <div id="shared"></div>
+    </div>
+
+    <div class="section">
+     <div class="section-head"><h2>Tables publiques</h2><small class="mute">Visibles par tout le monde</small></div>
+     <div id="public"></div>
+    </div>
+   </div>
+  </section>
+ </main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

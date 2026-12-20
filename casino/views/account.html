@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mon compte · Casino</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/site.css">
+<script type="module" src="/js/account.js"></script>
+</head>
+<body>
+<header id="site-header" class="top"><div class="wrap toprow"><a class="brand" href="/tables"><img src="/img/logo.svg" alt="" width="32" height="32">Casino</a></div></header>
+<div class="layout">
+ <aside id="online" class="online" aria-label="Utilisateurs en ligne"><h2>En ligne</h2></aside>
+ <main>
+  <section class="band red">
+   <div class="wrap">
+    <h1>Mon compte</h1>
+   </div>
+  </section>
+  <section class="band">
+   <div class="wrap narrow">
+    <p id="must-change" class="verdict warn" hidden>Ton mot de passe est provisoire : choisis-en un nouveau pour accéder au site.</p>
+    <div class="card">
+     <h2>Informations</h2>
+     <p>Nom d'utilisateur : <strong id="acc-name"></strong></p>
+     <p>Rôle : <strong id="acc-role"></strong></p>
+     <p class="mute">Compte créé le <span id="acc-since"></span></p>
+    </div>
+    <form id="pass-form" class="card" autocomplete="on">
+     <h2>Changer de mot de passe</h2>
+     <input type="text" id="pass-user" autocomplete="username" hidden>
+     <label for="pass-current">Mot de passe actuel</label>
+     <input id="pass-current" type="password" autocomplete="current-password" required>
+     <label for="pass-new">Nouveau mot de passe (8 caractères minimum)</label>
+     <input id="pass-new" type="password" autocomplete="new-password" required minlength="8">
+     <label for="pass-confirm">Confirmer le nouveau mot de passe</label>
+     <input id="pass-confirm" type="password" autocomplete="new-password" required minlength="8">
+     <p class="mt"><button type="submit" class="primary">Enregistrer</button></p>
+     <p class="err" id="pass-err" role="alert"></p>
+    </form>
+   </div>
+  </section>
+ </main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
