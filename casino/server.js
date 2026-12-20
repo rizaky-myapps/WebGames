@@ -5,12 +5,13 @@
  * Serveur Node.js sans dépendance : node server.js
  *
  * Variables d'environnement :
- *   PORT            port d'écoute (3000 par défaut)
- *   HOST            adresse d'écoute (0.0.0.0 par défaut)
- *   DATA_DIR        dossier des données (./data par défaut)
- *   ADMIN_USER      nom du compte admin créé au premier démarrage (admin par défaut)
- *   ADMIN_PASSWORD  son mot de passe (sinon un mot de passe est généré et affiché)
- *   COOKIE_SECURE   mettre 1 si le site est servi en HTTPS
+ *   PORT              port d'écoute (3000 par défaut)
+ *   HOST              adresse d'écoute (0.0.0.0 par défaut)
+ *   DATA_DIR          dossier des données (./data par défaut)
+ *   ADMIN_USER        nom du compte admin créé au premier démarrage (admin par défaut)
+ *   ADMIN_PASSWORD    son mot de passe (sinon un mot de passe est généré et affiché)
+ *   COOKIE_SECURE     mettre 1 si le site est servi en HTTPS
+ *   SPIN_COOLDOWN_MS  délai entre deux numéros sur une même table (5000 par défaut)
  *
  * node server.js --reset-admin   donne un nouveau mot de passe provisoire au compte admin
  */
@@ -30,9 +31,15 @@ const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const VIEWS_DIR = path.join(__dirname, 'views');
+const COOLDOWN_MS = Number.isFinite(Number(process.env.SPIN_COOLDOWN_MS)) && process.env.SPIN_COOLDOWN_MS !== ''
+  ? Math.max(0, Number(process.env.SPIN_COOLDOWN_MS)) : 5000;
 const MAX_SPINS = 50000;
 const MAX_TABLES_PER_USER = 50;
+const MAX_SPOTS = 200;
+const MAX_MEMBERS = 100;
 const MAX_BODY = 16 * 1024;
+const MAX_AVATAR = 512 * 1024;
+const MAX_PLAN = 8 * 1024 * 1024;
 
 const db = () => store.db();
 const newId = () => crypto.randomBytes(8).toString('hex');
@@ -42,10 +49,20 @@ const now = () => new Date().toISOString();
 
 const findUser = id => db().users.find(u => u.id === id) || null;
 const findAdmin = () => db().users.find(u => u.protected) || null;
-const usernameOf = id => findUser(id)?.username || 'compte supprimé';
+const findByName = name => typeof name === 'string'
+  ? db().users.find(u => u.username.toLowerCase() === name.trim().toLowerCase()) || null : null;
+const avatarUrl = u => (u && u.avatar ? `/media/avatar/${u.id}?v=${u.avatar.v}` : null);
+
+// Ce que les autres voient d'un compte.
+function userCard(id) {
+  const u = findUser(id);
+  return u ? { id: u.id, username: u.username, avatar: avatarUrl(u), admin: u.role === 'admin' }
+    : { id: null, username: 'compte supprimé', avatar: null, admin: false };
+}
+
 const publicUser = u => ({
   id: u.id, username: u.username, role: u.role, protected: !!u.protected,
-  createdAt: u.createdAt, mustChange: !!u.mustChange
+  createdAt: u.createdAt, mustChange: !!u.mustChange, avatar: avatarUrl(u)
 });
 
 function ensureAdmin() {
@@ -59,7 +76,7 @@ function ensureAdmin() {
     const err = A.passwordError(password);
     if (err) throw new Error('ADMIN_PASSWORD : ' + err);
     db().users = db().users.filter(u => u.username.toLowerCase() !== username.toLowerCase());
-    admin = { id: newId(), username, role: 'admin', protected: true, ...A.hashPassword(password), createdAt: now(), mustChange: generated };
+    admin = { id: newId(), username, role: 'admin', protected: true, ...A.hashPassword(password), createdAt: now(), mustChange: generated, avatar: null };
     db().users.unshift(admin);
     console.log('\n  Compte admin créé : ' + username);
     if (generated) {
@@ -67,8 +84,11 @@ function ensureAdmin() {
       console.log('  Il te sera demandé de le changer à la première connexion.\n');
     }
   }
-  // Tables sans propriétaire valable (anciennes données) : confiées à l'admin.
-  for (const t of db().tables) if (!findUser(t.owner)) t.owner = admin.id;
+  // Anciennes données : tables sans propriétaire valable confiées à l'admin, codes de partage manquants.
+  for (const t of db().tables) {
+    if (!findUser(t.owner)) t.owner = admin.id;
+    if (!t.code) t.code = newCode();
+  }
   store.flush();
 }
 
@@ -78,7 +98,7 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'same-origin',
-  'Content-Security-Policy': "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 };
 
 function send(res, status, body) {
@@ -86,35 +106,63 @@ function send(res, status, body) {
   res.end(body === undefined ? '' : JSON.stringify(body));
 }
 
-function redirect(res, location) {
-  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+function redirect(res, location, status = 302) {
+  res.writeHead(status, { Location: location, 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
   res.end();
 }
 
 class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; }
 }
-const fail = (status, message) => { throw new HttpError(status, message); };
+const fail = (status, message, extra) => { throw new HttpError(status, message, extra); };
 
-function readJson(req) {
+// Lit le corps de la requête. Au-delà de max, la suite est lue sans être gardée pour pouvoir
+// répondre « trop grand » proprement ; au-delà de 4 fois max, la connexion est coupée.
+function readBody(req, max) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let over = false;
     req.on('data', c => {
       size += c.length;
-      if (size > MAX_BODY) { reject(new HttpError(413, 'Requête trop grande.')); req.destroy(); return; }
+      if (over) { if (size > max * 4) req.destroy(); return; }
+      if (size > max) { over = true; chunks.length = 0; return; }
       chunks.push(c);
     });
-    req.on('end', () => {
-      if (!chunks.length) return resolve({});
-      try {
-        const v = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        resolve(v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-      } catch { reject(new HttpError(400, 'JSON invalide.')); }
-    });
+    req.on('end', () => (over ? reject(new HttpError(413, 'Fichier ou requête trop grand.')) : resolve(Buffer.concat(chunks))));
     req.on('error', reject);
   });
 }
+
+async function readJson(req) {
+  const buf = await readBody(req, MAX_BODY);
+  if (!buf.length) return {};
+  try {
+    const v = JSON.parse(buf.toString('utf8'));
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch { fail(400, 'JSON invalide.'); }
+}
+
+/* images envoyées : on vérifie le vrai format du fichier, pas seulement ce qu'annonce le navigateur */
+
+const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+
+function sniffImage(b) {
+  if (b.length > 8 && b[0] === 0x89 && b.toString('latin1', 1, 4) === 'PNG') return 'image/png';
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+async function readImage(req, max) {
+  const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (!IMAGE_EXT[type]) fail(415, 'Envoie une image PNG, JPEG ou WebP.');
+  const buf = await readBody(req, max);
+  if (sniffImage(buf) !== type) fail(400, 'Ce fichier n\'est pas une image valable.');
+  return { type, buf };
+}
+
+const mediaName = (base, type) => `${base}.${IMAGE_EXT[type]}`;
 
 function currentUser(req) {
   const s = A.sessionOf(req);
@@ -123,14 +171,29 @@ function currentUser(req) {
   return user ? { user, token: s.token } : null;
 }
 
-/* ------------------------------------------------------------------ tables */
+/* ---------------------------------------------------------- plan et tables */
+
+const spots = () => db().map.spots;
+const spotOf = id => (id ? spots().find(s => s.id === id) || null : null);
+const ctx = { spotOf, userCard };
+
+const getTable = id => db().tables.find(t => t.id === id) || null;
 
 function cleanName(v, fallback) {
   const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
   return s || fallback;
 }
 
-const getTable = id => db().tables.find(t => t.id === id) || null;
+// Codes de partage : 8 caractères faciles à dicter (sans I, O, 0, 1).
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function newCode() {
+  for (;;) {
+    const bytes = crypto.randomBytes(8);
+    const code = [...bytes].map(b => CODE_CHARS[b % 32]).join('');
+    if (!db().tables.some(t => t.code === code)) return code;
+  }
+}
+const normalizeCode = v => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 function changed(t) {
   t.rev = (t.rev || 0) + 1;
@@ -138,16 +201,50 @@ function changed(t) {
   live.tableChanged(t);
 }
 
-const invitationsOf = uid =>
-  db().tables.filter(t => t.visibility === 'invite' && t.owner !== uid && X.statusOf(t, uid) === 'pending').length;
+const tableView = (t, user) => X.view(t, user, ctx, COOLDOWN_MS);
 
-// Met à jour le compteur d'invitations dans l'en-tête des personnes concernées.
-function notifyInvitations(uids) {
-  for (const uid of new Set(uids)) live.notifyUser(uid, 'invitations', { count: invitationsOf(uid) });
+function mapView(me) {
+  const bySpot = new Map(spots().map(s => [s.id, []]));
+  const loose = [];
+  for (const t of X.visibleTables(db().tables, me)) {
+    const s = X.summary(t, ctx, me);
+    (s.spot ? bySpot.get(s.spot.id) : loose).push(s);
+  }
+  const img = db().map.image;
+  return {
+    image: img ? { url: `/media/plan?v=${img.v}` } : null,
+    spots: spots().slice().sort((a, b) => a.number - b.number)
+      .map(s => ({ id: s.id, number: s.number, x: s.x, y: s.y, tables: bySpot.get(s.id) })),
+    loose,
+    canEdit: me.role === 'admin'
+  };
 }
-const pendingOf = t => t.members.filter(x => x.status === 'pending').map(x => x.uid);
 
-const tableView = (t, user) => X.view(t, user, usernameOf);
+const coord = v => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) fail(400, 'Position invalide.');
+  return Math.round(Math.min(100, Math.max(0, n)) * 100) / 100;
+};
+
+function spotNumber(v, except) {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 999) fail(400, 'Le numéro doit être un nombre entier de 1 à 999.');
+  if (spots().some(s => s.number === n && s !== except)) fail(409, `Le numéro ${n} est déjà utilisé.`);
+  return n;
+}
+
+const freeNumber = () => { let n = 1; while (spots().some(s => s.number === n)) n++; return n; };
+
+/* ------------------------------------------------------------- rejoindre */
+
+function joinTarget(code, me) {
+  const key = 'join:' + me.id;
+  if (A.blocked(key)) fail(429, 'Trop de codes faux. Réessaie dans 15 minutes.');
+  const c = normalizeCode(code);
+  const t = c.length === 8 ? db().tables.find(x => x.code === c && x.visibility === 'code') : null;
+  if (!t) { A.noteFailure(key); fail(404, 'Code inconnu, ou cette table n\'est plus partagée par code.'); }
+  return t;
+}
 
 /* -------------------------------------------------------------------- API */
 
@@ -155,7 +252,8 @@ async function api(req, res, url) {
   const method = req.method;
   const p = url.pathname;
 
-  // Protection contre les requêtes envoyées depuis d'autres sites
+  // Protection contre les requêtes envoyées depuis d'autres sites : un autre site ne peut
+  // envoyer ni du JSON ni une image sans l'accord du serveur (pré-vérification CORS).
   if (method !== 'GET') {
     const origin = req.headers.origin;
     if (origin) {
@@ -163,17 +261,15 @@ async function api(req, res, url) {
       try { host = new URL(origin).host; } catch {}
       if (host !== req.headers.host) fail(403, 'Origine refusée.');
     }
-    if (!String(req.headers['content-type'] || '').startsWith('application/json')) {
-      fail(415, 'Content-Type application/json attendu.');
-    }
+    const ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (ct !== 'application/json' && !IMAGE_EXT[ct]) fail(415, 'Content-Type application/json attendu.');
   }
 
   if (p === '/api/login' && method === 'POST') {
     const ip = req.socket.remoteAddress || '?';
     if (A.blocked(ip)) fail(429, 'Trop d\'essais. Réessaie dans 15 minutes.');
     const { username, password } = await readJson(req);
-    const user = typeof username === 'string'
-      ? db().users.find(u => u.username.toLowerCase() === username.trim().toLowerCase()) : null;
+    const user = findByName(username);
     const ok = user ? A.checkPassword(user, password ?? '') : (A.checkPassword(A.DUMMY, 'x'), false);
     if (!ok) { A.noteFailure(ip); fail(401, 'Nom d\'utilisateur ou mot de passe incorrect.'); }
     A.clearFailures(ip);
@@ -191,9 +287,7 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true });
   }
 
-  if (p === '/api/me' && method === 'GET') {
-    return send(res, 200, { user: publicUser(me), invitations: invitationsOf(me.id) });
-  }
+  if (p === '/api/me' && method === 'GET') return send(res, 200, { user: publicUser(me) });
 
   if (p === '/api/me/password' && method === 'POST') {
     const { current, password } = await readJson(req);
@@ -209,15 +303,43 @@ async function api(req, res, url) {
 
   if (me.mustChange) fail(403, 'Change ton mot de passe provisoire pour continuer.');
 
-  // Flux temps réel de l'onglet : présence en ligne, mises à jour de la table affichée, invitations.
+  /* ---- mon compte : pseudo et photo ---- */
+
+  if (p === '/api/me' && method === 'PATCH') {
+    const { username } = await readJson(req);
+    if (typeof username !== 'string' || !A.USERNAME_RE.test(username.trim())) {
+      fail(400, 'Pseudo invalide : 3 à 32 caractères (lettres, chiffres, _ . -).');
+    }
+    const name = username.trim();
+    const other = findByName(name);
+    if (other && other.id !== me.id) fail(409, 'Ce pseudo est déjà pris.');
+    me.username = name;
+    store.save();
+    live.refreshPresence();
+    live.mapChanged();
+    return send(res, 200, { user: publicUser(me) });
+  }
+
+  if (p === '/api/me/avatar') {
+    if (method === 'PUT') {
+      const { type, buf } = await readImage(req, MAX_AVATAR);
+      if (me.avatar) store.removeMedia(mediaName('avatar-' + me.id, me.avatar.type));
+      store.writeMedia(mediaName('avatar-' + me.id, type), buf);
+      me.avatar = { type, v: Date.now() };
+    } else if (method === 'DELETE') {
+      if (me.avatar) store.removeMedia(mediaName('avatar-' + me.id, me.avatar.type));
+      me.avatar = null;
+    } else fail(405, 'Méthode non autorisée.');
+    store.save();
+    live.refreshPresence();
+    return send(res, 200, { user: publicUser(me) });
+  }
+
+  // Flux temps réel de l'onglet : présence en ligne, table affichée, plan du casino.
   if (p === '/api/stream' && method === 'GET') {
     const id = url.searchParams.get('table');
     const t = id ? getTable(id) : null;
     return live.connect(req, res, me.id, t && X.canView(t, me) ? t : null, SECURITY_HEADERS);
-  }
-
-  if (p === '/api/usernames' && method === 'GET') {
-    return send(res, 200, { usernames: db().users.filter(u => u.id !== me.id).map(u => u.username).sort() });
   }
 
   /* ---- comptes (admin) ---- */
@@ -235,10 +357,10 @@ async function api(req, res, url) {
         fail(400, 'Nom d\'utilisateur invalide : 3 à 32 caractères (lettres, chiffres, _ . -).');
       }
       const name = username.trim();
-      if (db().users.some(u => u.username.toLowerCase() === name.toLowerCase())) fail(409, 'Ce nom d\'utilisateur existe déjà.');
+      if (findByName(name)) fail(409, 'Ce nom d\'utilisateur existe déjà.');
       const err = A.passwordError(password);
       if (err) fail(400, err);
-      const user = { id: newId(), username: name, role: 'user', protected: false, ...A.hashPassword(password), createdAt: now(), mustChange: true };
+      const user = { id: newId(), username: name, role: 'user', protected: false, ...A.hashPassword(password), createdAt: now(), mustChange: true, avatar: null };
       db().users.push(user);
       store.save();
       return send(res, 201, { user: publicUser(user) });
@@ -262,6 +384,7 @@ async function api(req, res, url) {
     if (!m[2] && method === 'DELETE') {
       if (user.protected) fail(403, 'Le compte admin ne peut pas être supprimé.');
       db().users = db().users.filter(u => u.id !== user.id);
+      if (user.avatar) store.removeMedia(mediaName('avatar-' + user.id, user.avatar.type));
       A.dropSessionsOf(user.id);
       live.userRemoved(user.id);
       for (const t of db().tables) {
@@ -275,41 +398,118 @@ async function api(req, res, url) {
     }
   }
 
+  /* ---- plan du casino ---- */
+
+  if (p === '/api/map' && method === 'GET') return send(res, 200, mapView(me));
+
+  if (p.startsWith('/api/map/') && !isAdmin) fail(403, 'Seul l\'administrateur peut modifier le plan.');
+
+  if (p === '/api/map/image') {
+    const old = db().map.image;
+    if (method === 'PUT') {
+      const { type, buf } = await readImage(req, MAX_PLAN);
+      if (old) store.removeMedia(mediaName('plan', old.type));
+      store.writeMedia(mediaName('plan', type), buf);
+      db().map.image = { type, v: Date.now() };
+    } else if (method === 'DELETE') {
+      if (old) store.removeMedia(mediaName('plan', old.type));
+      db().map.image = null;
+    } else fail(405, 'Méthode non autorisée.');
+    store.save();
+    live.mapChanged();
+    return send(res, 200, mapView(me));
+  }
+
+  if (p === '/api/map/spots' && method === 'POST') {
+    if (spots().length >= MAX_SPOTS) fail(400, 'Trop d\'emplacements sur le plan.');
+    const body = await readJson(req);
+    const spot = {
+      id: newId(),
+      number: body.number === undefined ? freeNumber() : spotNumber(body.number),
+      x: coord(body.x), y: coord(body.y)
+    };
+    spots().push(spot);
+    store.save();
+    live.mapChanged();
+    return send(res, 201, { spot, map: mapView(me) });
+  }
+
+  m = p.match(/^\/api\/map\/spots\/([a-f0-9]{16})$/);
+  if (m) {
+    const spot = spotOf(m[1]) || fail(404, 'Emplacement introuvable.');
+    if (method === 'PATCH') {
+      const body = await readJson(req);
+      const next = {
+        number: body.number === undefined ? spot.number : spotNumber(body.number, spot),
+        x: body.x === undefined ? spot.x : coord(body.x),
+        y: body.y === undefined ? spot.y : coord(body.y)
+      };
+      const renumbered = next.number !== spot.number;
+      Object.assign(spot, next);
+      store.save();
+      if (renumbered) for (const t of db().tables) if (t.spot === spot.id) changed(t);
+      live.mapChanged();
+      return send(res, 200, { spot, map: mapView(me) });
+    }
+    if (method === 'DELETE') {
+      db().map.spots = spots().filter(s => s !== spot);
+      for (const t of db().tables) if (t.spot === spot.id) { t.spot = null; changed(t); }
+      store.save();
+      live.mapChanged();
+      return send(res, 200, { map: mapView(me) });
+    }
+  }
+
   /* ---- tables ---- */
 
   if (p === '/api/tables') {
-    if (method === 'GET') return send(res, 200, X.listFor(db().tables, me, usernameOf));
+    if (method === 'GET') {
+      return send(res, 200, { tables: X.visibleTables(db().tables, me).map(t => X.summary(t, ctx, me)) });
+    }
     if (method === 'POST') {
       const body = await readJson(req);
+      const spot = spotOf(typeof body.spot === 'string' ? body.spot : null);
+      if (!spot) fail(400, 'Choisis l\'emplacement de la table sur le plan du casino.');
       if (db().tables.filter(t => t.owner === me.id).length >= MAX_TABLES_PER_USER) fail(400, 'Tu as atteint le nombre maximum de tables.');
       const visibility = X.VISIBILITIES.includes(body.visibility) ? body.visibility : 'private';
-      const count = db().tables.filter(t => t.owner === me.id).length;
-      const t = { id: newId(), name: cleanName(body.name, 'Table ' + (count + 1)), owner: me.id, visibility, createdAt: now(), rev: 0, members: [], spins: [] };
+      const t = {
+        id: newId(), name: cleanName(body.name, `Table n°${spot.number}`), owner: me.id, spot: spot.id,
+        visibility, code: newCode(), createdAt: now(), rev: 0, members: [], spins: [], lastAddAt: 0
+      };
       db().tables.push(t);
       store.save();
+      live.mapChanged();
       return send(res, 201, tableView(t, me));
     }
   }
 
-  m = p.match(/^\/api\/invitations\/([a-f0-9]{16})\/(accept|decline)$/);
-  if (m && method === 'POST') {
-    const t = getTable(m[1]);
-    const inv = t?.members.find(x => x.uid === me.id && x.status === 'pending');
-    if (!t || !inv || t.visibility !== 'invite') fail(404, 'Invitation introuvable.');
-    if (m[2] === 'accept') { inv.status = 'accepted'; inv.joinedAt = now(); }
-    else t.members = t.members.filter(x => x !== inv);
-    changed(t);
-    notifyInvitations([me.id]);
-    return send(res, 200, { ok: true, table: X.summary(t, usernameOf, me) });
+  m = p.match(/^\/api\/join(?:\/([A-Za-z0-9-]{1,20}))?$/);
+  if (m) {
+    if (method === 'GET' && m[1]) {
+      const t = joinTarget(m[1], me);
+      const s = X.summary(t, ctx, me);
+      return send(res, 200, { table: s, already: X.canView(t, me) });
+    }
+    if (method === 'POST' && !m[1]) {
+      const { code } = await readJson(req);
+      const t = joinTarget(code, me);
+      if (!X.canView(t, me)) {
+        if (t.members.length >= MAX_MEMBERS) fail(400, 'Cette table a atteint le nombre maximum de membres.');
+        t.members.push({ uid: me.id, joinedAt: now() });
+        changed(t);
+      }
+      return send(res, 200, { id: t.id, name: t.name });
+    }
   }
 
-  m = p.match(/^\/api\/tables\/([a-f0-9]{16})(?:\/(spins|spins\/last|invites|members\/([a-f0-9]{16})))?$/);
+  m = p.match(/^\/api\/tables\/([a-f0-9]{16})(?:\/(spins|spins\/last|code|members\/([a-f0-9]{16})))?$/);
   if (m) {
     const t = getTable(m[1]);
     if (!t || !X.canView(t, me)) fail(404, 'Table introuvable.');
     const manage = X.canManage(t, me);
     const sub = m[2] || '';
     const needManage = () => { if (!manage) fail(403, 'Seul le propriétaire de la table peut faire ça.'); };
+    const needOwner = () => { if (t.owner !== me.id) fail(403, 'Seul le propriétaire de la table peut faire ça.'); };
 
     if (sub === '') {
       if (method === 'GET') {
@@ -320,13 +520,17 @@ async function api(req, res, url) {
         needManage();
         const body = await readJson(req);
         if (body.name !== undefined) t.name = cleanName(body.name, t.name);
+        if (body.spot !== undefined) {
+          const spot = spotOf(typeof body.spot === 'string' ? body.spot : null);
+          if (!spot) fail(400, 'Emplacement introuvable.');
+          t.spot = spot.id;
+        }
         if (body.visibility !== undefined) {
           if (!X.VISIBILITIES.includes(body.visibility)) fail(400, 'Type de partage inconnu.');
-          if (t.owner !== me.id) fail(403, 'Seul le propriétaire peut changer le partage.');
+          needOwner();
           t.visibility = body.visibility;
         }
         changed(t);
-        notifyInvitations(pendingOf(t));
         return send(res, 200, tableView(t, me));
       }
       if (method === 'DELETE') {
@@ -334,7 +538,6 @@ async function api(req, res, url) {
         db().tables = db().tables.filter(x => x !== t);
         store.save();
         live.tableDeleted(t.id);
-        notifyInvitations(pendingOf(t));
         return send(res, 200, { ok: true });
       }
     }
@@ -344,15 +547,20 @@ async function api(req, res, url) {
         const body = await readJson(req);
         const n = P.parseNumber(body.n);
         if (n === null) fail(400, 'Numéro invalide : 0, 00 ou un nombre de 1 à 36.');
+        // Délai commun à toute la table : un seul numéro toutes les 5 secondes, quelle que soit la personne.
+        const wait = (t.lastAddAt || 0) + COOLDOWN_MS - Date.now();
+        if (wait > 0) fail(429, `Un numéro vient d'être noté. Attends ${Math.ceil(wait / 1000)} s.`, { retryIn: wait });
         if (t.spins.length >= MAX_SPINS) fail(400, 'Cette table est pleine : crée une nouvelle table.');
         const pred = P.snapshot(t.spins.map(s => s.n));
         t.spins.push({ n, at: now(), by: me.id, pc: pred.pc, pn: pred.pn });
+        t.lastAddAt = Date.now();
         changed(t);
         return send(res, 201, tableView(t, me));
       }
       if (method === 'DELETE') {
         needManage();
         t.spins = [];
+        t.lastAddAt = 0;
         changed(t);
         return send(res, 200, tableView(t, me));
       }
@@ -363,33 +571,25 @@ async function api(req, res, url) {
       if (!last) fail(400, 'Aucun tour à annuler.');
       if (!manage && last.by !== me.id) fail(403, 'Tu ne peux annuler que ton propre dernier tour.');
       t.spins.pop();
+      // Après une erreur de clic, on peut noter le bon numéro tout de suite.
+      t.lastAddAt = 0;
       changed(t);
       return send(res, 200, tableView(t, me));
     }
 
-    if (sub === 'invites' && method === 'POST') {
-      needManage();
-      if (t.visibility !== 'invite') fail(400, 'Passe la table en « Sur invitation » pour inviter des joueurs.');
-      const { username } = await readJson(req);
-      const user = typeof username === 'string'
-        ? db().users.find(u => u.username.toLowerCase() === username.trim().toLowerCase()) : null;
-      if (!user) fail(404, 'Aucun compte ne porte ce nom.');
-      if (user.id === t.owner) fail(400, 'C\'est le propriétaire de la table.');
-      if (t.members.some(x => x.uid === user.id)) fail(409, 'Cette personne est déjà invitée ou membre.');
-      if (t.members.length >= 100) fail(400, 'Trop de membres sur cette table.');
-      t.members.push({ uid: user.id, status: 'pending', invitedBy: me.id, invitedAt: now() });
+    if (sub === 'code' && method === 'POST') {
+      needOwner();
+      t.code = newCode();
       changed(t);
-      notifyInvitations([user.id]);
-      return send(res, 201, tableView(t, me));
+      return send(res, 200, tableView(t, me));
     }
 
     if (sub.startsWith('members/') && method === 'DELETE') {
       const uid = m[3];
       if (uid !== me.id) needManage();
-      if (!t.members.some(x => x.uid === uid)) fail(404, 'Ce compte n\'est pas membre de la table.');
+      if (!X.isMember(t, uid)) fail(404, 'Ce compte n\'est pas membre de la table.');
       t.members = t.members.filter(x => x.uid !== uid);
       changed(t);
-      notifyInvitations([uid]);
       return send(res, 200, uid === me.id ? { ok: true, left: true } : tableView(t, me));
     }
   }
@@ -424,9 +624,29 @@ const sendPage = (req, res, name, status = 200) => {
   });
 };
 
+// Images envoyées par les comptes : réservées aux personnes connectées.
+function sendMedia(req, res, url, me, p) {
+  let name = null, info = null;
+  if (p === '/media/plan') { info = db().map.image; name = info && mediaName('plan', info.type); }
+  const am = p.match(/^\/media\/avatar\/([a-f0-9]{16})$/);
+  if (am) { const u = findUser(am[1]); info = u?.avatar; name = info && mediaName('avatar-' + u.id, info.type); }
+  if (!me || !info) return sendPage(req, res, '404', 404);
+  fs.readFile(store.mediaPath(name), (err, data) => {
+    if (err) return sendPage(req, res, '404', 404);
+    const fresh = url.searchParams.get('v') === String(info.v);
+    res.writeHead(200, {
+      'Content-Type': info.type,
+      'Content-Disposition': 'inline',
+      'Cache-Control': fresh ? 'private, max-age=31536000, immutable' : 'no-cache',
+      ...SECURITY_HEADERS
+    });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  });
+}
+
 // Adresse de retour après connexion : seulement un chemin de ce site.
 function safeNext(v) {
-  return typeof v === 'string' && /^\/(?!\/)[A-Za-z0-9/_-]*$/.test(v) && v !== '/connexion' ? v : '/tables';
+  return typeof v === 'string' && /^\/(?!\/)[A-Za-z0-9/_-]*$/.test(v) && v !== '/connexion' ? v : '/casino';
 }
 
 function servePages(req, res, url) {
@@ -445,6 +665,8 @@ function servePages(req, res, url) {
   const auth = currentUser(req);
   const me = auth?.user;
 
+  if (p.startsWith('/media/')) return sendMedia(req, res, url, me, p);
+
   if (p === '/connexion') {
     if (me) return redirect(res, me.mustChange ? '/compte' : safeNext(url.searchParams.get('suite')));
     return sendPage(req, res, 'login');
@@ -452,10 +674,11 @@ function servePages(req, res, url) {
 
   const routes = [
     [/^\/$/, null],
+    [/^\/casino$/, 'casino'],
     [/^\/tables$/, 'tables'],
     [/^\/tables\/([a-f0-9]{16})$/, 'table'],
-    [/^\/tables\/([a-f0-9]{16})\/statistiques$/, 'stats'],
-    [/^\/tables\/([a-f0-9]{16})\/parametres$/, 'settings'],
+    [/^\/tables\/([a-f0-9]{16})\/(statistiques|parametres)$/, 'old-tab'],
+    [/^\/rejoindre(\/[A-Za-z0-9-]{1,20})?$/, 'join'],
     [/^\/utilisateurs$/, 'users'],
     [/^\/compte$/, 'account']
   ];
@@ -464,16 +687,15 @@ function servePages(req, res, url) {
 
   if (!me) return redirect(res, '/connexion' + (p === '/' ? '' : '?suite=' + encodeURIComponent(p)));
   if (me.mustChange && p !== '/compte') return redirect(res, '/compte');
-  if (p === '/') return redirect(res, '/tables');
-  if (route[1] === 'users' && me.role !== 'admin') return redirect(res, '/tables');
+  if (p === '/') return redirect(res, '/casino');
+  if (route[1] === 'users' && me.role !== 'admin') return redirect(res, '/casino');
 
   const tm = p.match(/^\/tables\/([a-f0-9]{16})/);
   if (tm) {
     const t = getTable(tm[1]);
-    if (t && !X.canView(t, me) && t.visibility === 'invite' && X.statusOf(t, me.id) === 'pending') {
-      return redirect(res, '/tables#invitations');
-    }
     if (!t || !X.canView(t, me)) return sendPage(req, res, '404', 404);
+    // Les onglets d'une table sont dans la même page.
+    if (route[1] === 'old-tab') return redirect(res, '/tables/' + t.id, 301);
   }
   return sendPage(req, res, route[1]);
 }
@@ -486,7 +708,7 @@ function handler(req, res) {
   if (!url.pathname.startsWith('/api/')) return servePages(req, res, url);
   api(req, res, url).catch(err => {
     if (res.headersSent) return;
-    if (err instanceof HttpError) return send(res, err.status, { error: err.message });
+    if (err instanceof HttpError) return send(res, err.status, { error: err.message, ...err.extra });
     console.error(err);
     send(res, 500, { error: 'Erreur interne du serveur.' });
   });
@@ -505,7 +727,7 @@ function resetAdmin() {
 function start(port = PORT, host = HOST) {
   store.load(DATA_DIR);
   ensureAdmin();
-  live.init({ userOf: findUser, tableOf: getTable, canView: X.canView });
+  live.init({ userOf: findUser, tableOf: getTable, canView: X.canView, avatarOf: avatarUrl });
   const server = http.createServer(handler);
   server.listen(port, host, () => {
     const a = server.address();

@@ -3,35 +3,56 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0e0c">
 <title>Mon compte · Casino</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=Unbounded:wght@500;600&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/site.css">
 <script type="module" src="/js/account.js"></script>
 </head>
 <body>
-<header id="site-header" class="top"><div class="wrap toprow"><a class="brand" href="/tables"><img src="/img/logo.svg" alt="" width="32" height="32">Casino</a></div></header>
+<header id="site-header" class="hdr"><div class="hdr-in"><a class="brand" href="/casino"><img src="/img/logo.svg" alt="" width="34" height="34"><span>Casino <b>Roulette</b></span></a></div></header>
 <div class="layout">
- <aside id="online" class="online" aria-label="Utilisateurs en ligne"><h2>En ligne</h2></aside>
- <main>
-  <section class="band red">
+ <aside id="online" class="online" aria-label="Personnes en ligne"><h2>En ligne</h2></aside>
+ <main id="main">
+  <section class="hero">
    <div class="wrap">
+    <p class="eyebrow">Profil</p>
     <h1>Mon compte</h1>
    </div>
   </section>
-  <section class="band">
-   <div class="wrap narrow">
-    <p id="must-change" class="verdict warn" hidden>Ton mot de passe est provisoire : choisis-en un nouveau pour accéder au site.</p>
-    <div class="card">
-     <h2>Informations</h2>
-     <p>Nom d'utilisateur : <strong id="acc-name"></strong></p>
-     <p>Rôle : <strong id="acc-role"></strong></p>
-     <p class="mute">Compte créé le <span id="acc-since"></span></p>
+  <div class="wrap section">
+   <p id="must-change" class="banner" hidden>Ton mot de passe est provisoire : choisis-en un nouveau pour accéder au site.</p>
+   <div class="settings">
+    <div class="card wide" id="profile-card">
+     <h2>Profil</h2>
+     <div class="profile">
+      <span id="acc-avatar"></span>
+      <div>
+       <dl class="info">
+        <dt>Pseudo</dt><dd id="acc-name"></dd>
+        <dt>Rôle</dt><dd id="acc-role"></dd>
+        <dt>Membre depuis</dt><dd id="acc-since"></dd>
+       </dl>
+       <div class="profile-actions mt">
+        <button type="button" id="avatar-change">Changer la photo</button>
+        <button type="button" id="avatar-remove" class="quiet" hidden>Retirer la photo</button>
+       </div>
+      </div>
+     </div>
     </div>
+    <form id="name-form" class="card" autocomplete="off">
+     <h2>Pseudo</h2>
+     <label for="name-input">Nouveau pseudo</label>
+     <input id="name-input" maxlength="32" required>
+     <p class="hint">3 à 32 caractères : lettres, chiffres, _ . - (il sert aussi à te connecter).</p>
+     <p class="mt"><button type="submit" class="gold">Enregistrer le pseudo</button></p>
+     <p class="err" id="name-err" role="alert"></p>
+    </form>
     <form id="pass-form" class="card" autocomplete="on">
-     <h2>Changer de mot de passe</h2>
+     <h2>Mot de passe</h2>
      <input type="text" id="pass-user" autocomplete="username" hidden>
      <label for="pass-current">Mot de passe actuel</label>
      <input id="pass-current" type="password" autocomplete="current-password" required>
@@ -39,11 +60,11 @@
      <input id="pass-new" type="password" autocomplete="new-password" required minlength="8">
      <label for="pass-confirm">Confirmer le nouveau mot de passe</label>
      <input id="pass-confirm" type="password" autocomplete="new-password" required minlength="8">
-     <p class="mt"><button type="submit" class="primary">Enregistrer</button></p>
+     <p class="mt"><button type="submit" class="gold">Enregistrer le mot de passe</button></p>
      <p class="err" id="pass-err" role="alert"></p>
     </form>
    </div>
-  </section>
+  </div>
  </main>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>

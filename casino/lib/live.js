@@ -3,11 +3,12 @@
 // Temps réel : chaque onglet ouvert ouvre un seul flux (Server-Sent Events) qui sert à
 //  - savoir qui est en ligne (liste visible par tout le monde),
 //  - prévenir quand la table affichée change,
-//  - mettre à jour le nombre d'invitations.
+//  - prévenir quand le plan du casino ou la liste des tables change.
 
 const conns = new Set(); // { res, uid, tableId, ping }
-let hooks = null;        // { userOf(uid), tableOf(id), canView(t, user) }
+let hooks = null;        // { userOf(uid), tableOf(id), canView(t, user), avatarOf(user) }
 let presenceTimer = null;
+let mapTimer = null;
 
 function init(h) { hooks = h; }
 
@@ -56,7 +57,7 @@ function presenceFor(viewerConn) {
     if (!u) continue;
     let p = people.get(u.id);
     if (!p) {
-      p = { username: u.username, admin: u.role === 'admin', me: u.id === viewerConn.uid, tables: new Map(), here: false };
+      p = { id: u.id, username: u.username, avatar: hooks.avatarOf(u), admin: u.role === 'admin', me: u.id === viewerConn.uid, tables: new Map(), here: false };
       people.set(u.id, p);
     }
     if (c.tableId) {
@@ -66,7 +67,7 @@ function presenceFor(viewerConn) {
     }
   }
   return [...people.values()]
-    .map(p => ({ username: p.username, admin: p.admin, me: p.me, here: p.here, tables: [...p.tables].map(([id, name]) => ({ id, name })) }))
+    .map(p => ({ ...p, tables: [...p.tables].map(([id, name]) => ({ id, name })) }))
     .sort((a, b) => (b.me - a.me) || (b.here - a.here) || a.username.localeCompare(b.username, 'fr'));
 }
 
@@ -77,6 +78,18 @@ function schedulePresence() {
     for (const c of [...conns]) write(c, 'presence', presenceFor(c));
   }, 250);
   presenceTimer.unref?.();
+}
+
+/* plan du casino et listes de tables */
+
+// Un seul signal, regroupé : les pages Plan et Tables rechargent alors leur liste.
+function mapChanged() {
+  if (mapTimer) return;
+  mapTimer = setTimeout(() => {
+    mapTimer = null;
+    for (const c of [...conns]) if (!c.tableId) write(c, 'map', {});
+  }, 400);
+  mapTimer.unref?.();
 }
 
 /* tables */
@@ -91,18 +104,16 @@ function tableChanged(t) {
     else write(c, 'update', { rev: t.rev });
   }
   schedulePresence();
+  mapChanged();
 }
 
 function tableDeleted(id) {
   for (const c of [...conns]) if (c.tableId === id) { write(c, 'deleted', {}); c.tableId = null; }
   schedulePresence();
+  mapChanged();
 }
 
 /* comptes */
-
-function notifyUser(uid, event, data) {
-  for (const c of conns) if (c.uid === uid) write(c, event, data);
-}
 
 function userRemoved(uid) {
   for (const c of [...conns]) if (c.uid === uid) end(c, 'logout');
@@ -111,10 +122,14 @@ function userRemoved(uid) {
 
 function closeAll() {
   clearTimeout(presenceTimer);
-  presenceTimer = null;
+  clearTimeout(mapTimer);
+  presenceTimer = mapTimer = null;
   for (const c of [...conns]) end(c, 'closing');
 }
 
 const onlineCount = () => new Set([...conns].map(c => c.uid)).size;
 
-module.exports = { init, connect, tableChanged, tableDeleted, notifyUser, userRemoved, closeAll, onlineCount };
+module.exports = {
+  init, connect, tableChanged, tableDeleted, mapChanged, userRemoved, closeAll, onlineCount,
+  refreshPresence: schedulePresence
+};

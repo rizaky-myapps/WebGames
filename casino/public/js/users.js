@@ -1,15 +1,14 @@
 // Page « Utilisateurs » (administrateur) : créer, réinitialiser, supprimer des comptes.
 
-import { $, h, api, toast, startPage, confirmButton, plural } from './common.js';
+import { $, h, api, toast, startPage, confirmButton, avatar, plural, time } from './common.js';
 
 function row(u) {
   const li = h('li', {},
-    h('span', { class: 'name', text: u.username }),
-    h('span', { class: 'tag', text: u.role === 'admin' ? 'Administrateur' : 'Utilisateur' }),
-    u.mustChange ? h('span', { class: 'tag', text: 'Mot de passe provisoire' }) : null,
-    h('span', { class: 'mute small', text: plural(u.tables, 'table') }));
+    h('span', { class: 'name' }, avatar(u, 34), h('span', {}, u.username, u.role === 'admin' ? h('span', { class: 'role', text: 'admin' }) : null)),
+    u.mustChange ? h('span', { class: 'tag up', text: 'Mot de passe provisoire' }) : null,
+    h('span', { class: 'mute small', text: `${plural(u.tables, 'table')} · depuis le ${time(u.createdAt)}` }));
   if (u.protected) {
-    li.append(h('span', { class: 'mute small', text: 'Compte protégé : ne peut pas être supprimé' }));
+    li.append(h('span', { class: 'mute small', text: 'Compte protégé' }));
     return li;
   }
   const input = h('input', { type: 'text', placeholder: 'Nouveau mot de passe', 'aria-label': `Nouveau mot de passe pour ${u.username}`, autocomplete: 'new-password' });
@@ -32,8 +31,11 @@ function row(u) {
 }
 
 async function load() {
-  try { $('user-list').replaceChildren(...(await api('/api/users')).users.map(row)); }
-  catch (err) { toast(err.message); }
+  try {
+    const { users } = await api('/api/users');
+    $('user-count').textContent = `(${users.length})`;
+    $('user-list').replaceChildren(...users.map(row));
+  } catch (err) { toast(err.message); }
 }
 
 $('user-form').addEventListener('submit', async e => {

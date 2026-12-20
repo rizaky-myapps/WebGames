@@ -1,70 +1,70 @@
-// Page « Tables » : invitations, création, mes tables, tables partagées, tables publiques.
+// Page « Tables » : toutes les tables visibles, rangées par numéro d'emplacement du casino.
 
-import { $, h, api, toast, startPage, VIS, visBadge, chip, plural, ago } from './common.js';
+import { $, h, api, toast, startPage, openJoin, avatar, chip, visBadge, spotBadge, plural, ago } from './common.js';
 
-function card(t, showOwner) {
+let data = null;
+let filter = 'all';
+
+const FILTERS = {
+  all: () => true,
+  mine: t => t.mine,
+  shared: t => !t.mine && t.visibility === 'code',
+  public: t => t.visibility === 'public'
+};
+
+function card(t) {
   return h('a', { class: 'tcard', href: '/tables/' + t.id },
     h('strong', { text: t.name }),
     h('div', { class: 'row' },
       visBadge(t.visibility),
-      showOwner ? h('span', { text: 'par ' + t.owner }) : null,
-      t.visibility === 'invite' && !showOwner ? h('span', { text: t.members ? plural(t.members, 'invité') : 'aucun invité' }) : null),
+      t.mine ? h('span', { class: 'mine', text: 'Ta table' }) : h('span', { class: 'by' }, avatar(t.owner, 20), t.owner.username),
+      t.visibility === 'code' ? h('span', { text: plural(t.members, 'membre') }) : null),
     h('div', { class: 'row' },
-      t.last != null ? chip(t.last, 'sm') : null,
+      t.last != null ? chip(t.last, 'sm') : h('span', { class: 'chip sm none', text: '–' }),
       h('span', { text: `${plural(t.count, 'tour')} · ${t.lastAt ? 'dernier ' + ago(t.lastAt) : 'aucun tour'}` })));
 }
 
-function fill(id, list, showOwner, emptyText) {
-  $(id).replaceChildren(list.length
-    ? h('div', { class: 'grid' }, ...list.map(t => card(t, showOwner)))
-    : h('p', { class: 'empty', text: emptyText }));
+function render() {
+  const keep = FILTERS[filter];
+  const groups = [];
+  let total = 0;
+  for (const s of data.spots) {
+    const list = s.tables.filter(keep);
+    if (!list.length) continue;
+    total += list.length;
+    groups.push(h('section', { class: 'group' },
+      h('div', { class: 'group-head' }, spotBadge(s), h('div', {}, h('h2', { text: `Emplacement n°${s.number}` }), h('small', { text: plural(list.length, 'table') }))),
+      h('div', { class: 'grid' }, ...list.map(card))));
+  }
+  const loose = data.loose.filter(keep);
+  if (loose.length) {
+    total += loose.length;
+    groups.push(h('section', { class: 'group' },
+      h('div', { class: 'group-head' }, spotBadge(null), h('div', {}, h('h2', { text: 'Sans emplacement' }), h('small', { text: 'Le propriétaire peut lui choisir un numéro dans Paramètres' }))),
+      h('div', { class: 'grid' }, ...loose.map(card))));
+  }
+  $('total').textContent = plural(total, 'table');
+  $('groups').replaceChildren(...(groups.length ? groups : [h('p', { class: 'empty group', text: {
+    all: 'Aucune table pour l\'instant. Ouvre le plan du casino, choisis un emplacement et crée ta table.',
+    mine: 'Tu n\'as pas encore de table. Crée-la depuis le plan du casino.',
+    shared: 'Tu n\'as rejoint aucune table avec un code.',
+    public: 'Aucune table publique pour l\'instant.'
+  }[filter] })]));
 }
 
-function invitation(t) {
-  const accept = h('button', { type: 'button', class: 'primary', text: 'Accepter' });
-  const decline = h('button', { type: 'button', text: 'Refuser' });
-  accept.addEventListener('click', async () => {
-    try { await api(`/api/invitations/${t.id}/accept`, 'POST'); location.href = '/tables/' + t.id; }
-    catch (err) { toast(err.message); load(); }
+for (const b of $('filters').querySelectorAll('button')) {
+  b.addEventListener('click', () => {
+    filter = b.dataset.f;
+    for (const x of $('filters').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+    render();
   });
-  decline.addEventListener('click', async () => {
-    try { await api(`/api/invitations/${t.id}/decline`, 'POST'); toast('Invitation refusée.'); load(); }
-    catch (err) { toast(err.message); load(); }
-  });
-  return h('div', { class: 'inv-card' },
-    h('div', {}, h('strong', { text: t.name }), h('br'), h('span', { class: 'mute', text: `${t.invitedBy} t'invite ${ago(t.invitedAt)} · ${plural(t.count, 'tour')} noté${t.count > 1 ? 's' : ''}` })),
-    accept, decline);
 }
+$('join-btn').addEventListener('click', () => openJoin());
 
 async function load() {
-  try {
-    const d = await api('/api/tables');
-    $('invitations').hidden = !d.invitations.length;
-    $('invitation-list').replaceChildren(...d.invitations.map(invitation));
-    fill('mine', d.mine, false, 'Tu n\'as pas encore de table. Crée-en une ci-dessus.');
-    fill('shared', d.shared, true, 'Personne ne t\'a encore invité à une table.');
-    fill('public', d.public, true, 'Aucune table publique pour l\'instant.');
-  } catch (err) { toast(err.message); }
+  try { data = await api('/api/map'); render(); }
+  catch (err) { toast(err.message); }
 }
 
-/* création */
-$('create-vis').replaceChildren(...Object.entries(VIS).map(([key, v], i) =>
-  h('label', { class: 'choice' },
-    h('input', { type: 'radio', name: 'create-visibility', value: key, checked: i === 0 }),
-    h('strong', { text: v.label }),
-    h('span', { text: v.desc }))));
-
-$('create-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  const visibility = document.querySelector('input[name=create-visibility]:checked')?.value || 'private';
-  try {
-    const d = await api('/api/tables', 'POST', { name: $('create-name').value, visibility });
-    location.href = visibility === 'invite' ? `/tables/${d.table.id}/parametres` : '/tables/' + d.table.id;
-  } catch (err) { toast(err.message); }
-});
-
-await startPage({ active: 'tables' });
+await startPage({ active: 'tables', map: () => { if (!document.hidden) load(); } });
 await load();
-document.addEventListener('invitations', load);
-setInterval(() => { if (!document.hidden) load(); }, 15000);
-if (location.hash === '#invitations') $('invitations').scrollIntoView();

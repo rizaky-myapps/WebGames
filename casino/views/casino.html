@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0e0c">
+<title>Plan du casino · Casino</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=Unbounded:wght@500;600&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/site.css">
+<script type="module" src="/js/casino.js"></script>
+</head>
+<body>
+<header id="site-header" class="hdr"><div class="hdr-in"><a class="brand" href="/casino"><img src="/img/logo.svg" alt="" width="34" height="34"><span>Casino <b>Roulette</b></span></a></div></header>
+<div class="layout">
+ <aside id="online" class="online" aria-label="Personnes en ligne"><h2>En ligne</h2></aside>
+ <main id="main">
+  <section class="hero">
+   <div class="wrap hero-row">
+    <div>
+     <p class="eyebrow">Los Santos</p>
+     <h1>Plan du casino</h1>
+     <p class="lead">Chaque numéro est une table de roulette du casino. Choisis-en une pour voir ses tables, ou pour créer la tienne.</p>
+    </div>
+    <div class="hero-actions" id="admin-actions" hidden>
+     <button type="button" id="edit-toggle" class="ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>Modifier le plan</button>
+    </div>
+   </div>
+  </section>
+  <div class="wrap section map-layout">
+   <div>
+    <div id="edit-bar" class="edit-bar" hidden>
+     <p><strong>Mode modification.</strong> Clique sur le plan pour ajouter un emplacement. Fais glisser un numéro pour le déplacer.</p>
+     <button type="button" id="plan-upload">Changer l'image du plan</button>
+     <button type="button" id="plan-remove" class="danger" hidden>Retirer l'image</button>
+     <button type="button" id="edit-done" class="gold">Terminer</button>
+    </div>
+    <div class="card map-card">
+     <div id="map" class="map empty">
+      <div class="map-empty-msg" id="map-empty"><div><strong>Pas encore de plan</strong><span id="map-empty-text">L'administrateur n'a pas encore ajouté l'image du casino.</span></div></div>
+     </div>
+     <div id="spot-strip" class="spot-strip" role="group" aria-label="Emplacements"></div>
+    </div>
+   </div>
+   <aside class="card spot-panel" id="spot-panel" aria-live="polite"></aside>
+  </div>
+ </main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

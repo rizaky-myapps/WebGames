@@ -3,58 +3,45 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0e0c">
 <title>Tables · Casino</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=Unbounded:wght@500;600&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/site.css">
 <script type="module" src="/js/tables.js"></script>
 </head>
 <body>
-<header id="site-header" class="top"><div class="wrap toprow"><a class="brand" href="/tables"><img src="/img/logo.svg" alt="" width="32" height="32">Casino</a></div></header>
+<header id="site-header" class="hdr"><div class="hdr-in"><a class="brand" href="/casino"><img src="/img/logo.svg" alt="" width="34" height="34"><span>Casino <b>Roulette</b></span></a></div></header>
 <div class="layout">
- <aside id="online" class="online" aria-label="Utilisateurs en ligne"><h2>En ligne</h2></aside>
- <main>
-  <section class="band red">
-   <div class="wrap">
-    <h1>Tables</h1>
-    <p>Ouvre une table pour noter les numéros. Une table peut être privée, partagée sur invitation ou publique.</p>
-   </div>
-  </section>
-  <section class="band">
-   <div class="wrap">
-    <div class="section" id="invitations" hidden>
-     <div class="section-head"><h2>Invitations</h2></div>
-     <div id="invitation-list"></div>
+ <aside id="online" class="online" aria-label="Personnes en ligne"><h2>En ligne</h2></aside>
+ <main id="main">
+  <section class="hero">
+   <div class="wrap hero-row">
+    <div>
+     <p class="eyebrow">Tables</p>
+     <h1>Tes tables</h1>
+     <p class="lead">Toutes les tables que tu peux voir, rangées par numéro d'emplacement dans le casino.</p>
     </div>
-
-    <div class="section">
-     <div class="section-head"><h2>Mes tables</h2></div>
-     <div id="mine"><p class="empty">Chargement…</p></div>
-    </div>
-
-    <form id="create-form" class="card section" autocomplete="off">
-     <h2>Créer une table</h2>
-     <label for="create-name">Nom de la table</label>
-     <input id="create-name" maxlength="40" placeholder="Par exemple : Roulette du casino">
-     <label>Partage</label>
-     <div class="choices" id="create-vis" role="radiogroup" aria-label="Partage"></div>
-     <p class="note">Tu pourras changer le partage plus tard dans les paramètres de la table.</p>
-     <button type="submit" class="primary">Créer la table</button>
-    </form>
-
-    <div class="section">
-     <div class="section-head"><h2>Partagées avec moi</h2><small class="mute">Tables sur invitation que tu as acceptées</small></div>
-     <div id="shared"></div>
-    </div>
-
-    <div class="section">
-     <div class="section-head"><h2>Tables publiques</h2><small class="mute">Visibles par tout le monde</small></div>
-     <div id="public"></div>
+    <div class="hero-actions">
+     <button type="button" id="join-btn" class="ghost"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>Rejoindre avec un code</button>
+     <a class="btn gold" href="/casino"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Créer depuis le plan</a>
     </div>
    </div>
   </section>
+  <div class="wrap section">
+   <div class="toolbar">
+    <div class="seg" role="group" aria-label="Filtrer les tables" id="filters">
+     <button type="button" data-f="all" aria-pressed="true">Toutes</button>
+     <button type="button" data-f="mine" aria-pressed="false">Les miennes</button>
+     <button type="button" data-f="shared" aria-pressed="false">Avec code</button>
+     <button type="button" data-f="public" aria-pressed="false">Publiques</button>
+    </div>
+    <span id="total" class="mute small"></span>
+   </div>
+   <div id="groups"></div>
+  </div>
  </main>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>

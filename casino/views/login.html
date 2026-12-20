@@ -3,30 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0e0c">
 <title>Connexion · Casino</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=Unbounded:wght@500;600&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/site.css">
 <script type="module" src="/js/login.js"></script>
 </head>
 <body>
 <div class="login">
  <section class="login-art">
-  <img src="/img/logo.svg" alt="" width="260" height="260">
-  <h1>Casino</h1>
-  <p>Note les numéros de ta table de roulette américaine, seul ou à plusieurs en direct, et suis la prédiction du prochain tour.</p>
+  <div>
+   <img src="/img/logo.svg" alt="" width="230" height="230">
+   <h1>Casino <b>Roulette</b></h1>
+   <p>Note les numéros de ta table de roulette américaine, seul ou à plusieurs en direct, et suis la prédiction du prochain tour.</p>
+  </div>
  </section>
  <section class="login-form">
   <form id="login-form" class="login-card">
+   <p class="eyebrow">Accès réservé</p>
    <h2>Connexion</h2>
-   <p class="mute">Accès réservé. Ton compte est créé par l'administrateur.</p>
-   <label for="login-user">Nom d'utilisateur</label>
+   <p class="mute">Ton compte est créé par l'administrateur.</p>
+   <label for="login-user">Pseudo</label>
    <input id="login-user" name="username" autocomplete="username" required>
    <label for="login-pass">Mot de passe</label>
    <input id="login-pass" name="password" type="password" autocomplete="current-password" required>
-   <button type="submit" class="primary">Se connecter</button>
+   <button type="submit" class="gold">Se connecter</button>
    <p class="err" id="login-err" role="alert"></p>
   </form>
  </section>

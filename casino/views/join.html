@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0e0c">
+<title>Rejoindre une table · Casino</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=Unbounded:wght@500;600&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/site.css">
+<script type="module" src="/js/join.js"></script>
+</head>
+<body>
+<header id="site-header" class="hdr"><div class="hdr-in"><a class="brand" href="/casino"><img src="/img/logo.svg" alt="" width="34" height="34"><span>Casino <b>Roulette</b></span></a></div></header>
+<div class="layout">
+ <aside id="online" class="online" aria-label="Personnes en ligne"><h2>En ligne</h2></aside>
+ <main id="main">
+  <section class="hero">
+   <div class="wrap">
+    <p class="eyebrow">Code de partage</p>
+    <h1>Rejoindre une table</h1>
+    <p class="lead">Une table « Avec code » se rejoint avec le code que te donne la personne qui l'a créée.</p>
+   </div>
+  </section>
+  <div class="wrap section">
+   <div class="card" id="join-card">
+    <form id="join-form" autocomplete="off">
+     <label for="join-input">Code de partage</label>
+     <div class="row">
+      <input id="join-input" class="code-input" placeholder="ABCD-EFGH" maxlength="9" autocapitalize="characters" spellcheck="false">
+      <button type="submit" class="gold">Voir la table</button>
+     </div>
+     <p class="err" id="join-err" role="alert"></p>
+    </form>
+    <div id="preview" hidden></div>
+   </div>
+  </div>
+ </main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

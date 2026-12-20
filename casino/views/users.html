@@ -3,38 +3,41 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0e0c">
 <title>Utilisateurs · Casino</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=Unbounded:wght@500;600&amp;display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/site.css">
 <script type="module" src="/js/users.js"></script>
 </head>
 <body>
-<header id="site-header" class="top"><div class="wrap toprow"><a class="brand" href="/tables"><img src="/img/logo.svg" alt="" width="32" height="32">Casino</a></div></header>
+<header id="site-header" class="hdr"><div class="hdr-in"><a class="brand" href="/casino"><img src="/img/logo.svg" alt="" width="34" height="34"><span>Casino <b>Roulette</b></span></a></div></header>
 <div class="layout">
- <aside id="online" class="online" aria-label="Utilisateurs en ligne"><h2>En ligne</h2></aside>
- <main>
-  <section class="band red">
+ <aside id="online" class="online" aria-label="Personnes en ligne"><h2>En ligne</h2></aside>
+ <main id="main">
+  <section class="hero">
    <div class="wrap">
+    <p class="eyebrow">Administration</p>
     <h1>Utilisateurs</h1>
-    <p>Crée les comptes des joueurs. Chaque nouveau compte doit choisir son propre mot de passe à sa première connexion.</p>
+    <p class="lead">Crée les comptes des joueurs. Chaque nouveau compte choisit son propre mot de passe à sa première connexion.</p>
    </div>
   </section>
-  <section class="band">
-   <div class="wrap narrow">
-    <form id="user-form" class="card" autocomplete="off">
-     <h2>Créer un compte</h2>
-     <div class="row">
-      <div class="grow"><label for="new-user">Nom d'utilisateur</label><input id="new-user" autocomplete="off" required></div>
-      <div class="grow"><label for="new-pass">Mot de passe provisoire</label><input id="new-pass" type="text" autocomplete="new-password" required minlength="8"></div>
-      <div><label class="ghost">&nbsp;</label><button type="submit" class="primary">Créer</button></div>
-     </div>
-    </form>
+  <div class="wrap section stack-gap">
+   <form id="user-form" class="card" autocomplete="off">
+    <h2>Créer un compte</h2>
+    <div class="settings">
+     <div><label for="new-user">Pseudo</label><input id="new-user" autocomplete="off" required></div>
+     <div><label for="new-pass">Mot de passe provisoire (8 caractères minimum)</label><input id="new-pass" type="text" autocomplete="new-password" required minlength="8"></div>
+    </div>
+    <p class="mt"><button type="submit" class="gold"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Créer le compte</button></p>
+   </form>
+   <div class="card">
+    <h2>Comptes <span class="mute small" id="user-count"></span></h2>
     <ul id="user-list" class="people"></ul>
    </div>
-  </section>
+  </div>
  </main>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>

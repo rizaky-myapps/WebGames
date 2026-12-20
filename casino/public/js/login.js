@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 
 function next() {
   const s = new URLSearchParams(location.search).get('suite');
-  return s && /^\/(?!\/)[A-Za-z0-9/_-]*$/.test(s) && s !== '/connexion' ? s : '/tables';
+  return s && /^\/(?!\/)[A-Za-z0-9/_-]*$/.test(s) && s !== '/connexion' ? s : '/casino';
 }
 
 $('login-form').addEventListener('submit', async e => {
