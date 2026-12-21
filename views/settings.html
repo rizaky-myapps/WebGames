@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0e0c">
+<title>Réglages · {{SITE}}</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=Unbounded:wght@500;600&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/site.css">
+<script type="module" src="/js/settings.js"></script>
+</head>
+<body>
+<header id="site-header" class="hdr"><div class="hdr-in"><a class="brand" href="/casino"><img src="/img/logo.svg" alt="" width="34" height="34"><span>{{BRAND}}</span></a></div></header>
+<div class="layout">
+ <aside id="online" class="online" aria-label="Personnes en ligne"><h2>En ligne</h2></aside>
+ <main id="main">
+  <section class="hero">
+   <div class="wrap hero-row">
+    <div>
+     <p class="eyebrow">Administration</p>
+     <h1>Réglages du site</h1>
+     <p class="lead">Ces réglages sont enregistrés dans le fichier <code id="cfg-file">config.json</code> à la racine du site. Ils s'appliquent tout de suite, sans redémarrer le serveur.</p>
+    </div>
+   </div>
+  </section>
+  <div class="wrap section">
+   <form id="cfg-form" novalidate autocomplete="off">
+    <div id="cfg-sections" class="settings"></div>
+    <div class="save-bar">
+     <p class="err" id="cfg-err" role="alert"></p>
+     <button type="button" id="cfg-defaults" class="quiet">Valeurs par défaut</button>
+     <button type="button" id="cfg-reset" class="ghost">Annuler les changements</button>
+     <button type="submit" class="gold" id="cfg-save">Enregistrer</button>
+    </div>
+   </form>
+  </div>
+ </main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

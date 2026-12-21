@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0e0c">
+<title>Table · {{SITE}}</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;family=Unbounded:wght@500;600&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/site.css">
+<script type="module" src="/js/table.js"></script>
+</head>
+<body>
+<header id="site-header" class="hdr"><div class="hdr-in"><a class="brand" href="/casino"><img src="/img/logo.svg" alt="" width="34" height="34"><span>{{BRAND}}</span></a></div></header>
+<div class="layout">
+ <aside id="online" class="online" aria-label="Personnes en ligne"><h2>En ligne</h2></aside>
+ <main id="main">
+  <section class="hero">
+   <div class="wrap" id="table-head">
+    <a class="back" href="/tables"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>Tables</a>
+    <h1>Chargement…</h1>
+   </div>
+   <div class="wrap tabs-bar">
+    <div class="seg" role="tablist" aria-label="Sections de la table">
+     <button type="button" role="tab" id="tab-jeu" aria-controls="panel-jeu" aria-selected="true">Jeu et statistiques</button>
+     <button type="button" role="tab" id="tab-params" aria-controls="panel-params" aria-selected="false" tabindex="-1">Paramètres</button>
+    </div>
+   </div>
+  </section>
+  <div class="wrap section">
+
+   <section id="panel-jeu" class="play-box" role="tabpanel" aria-labelledby="tab-jeu">
+    <div class="play">
+     <div class="play-main">
+      <div class="last-bar">
+       <div class="last-box" aria-live="polite">
+        <span id="last-chip" class="chip xl none">–</span>
+        <div><p class="label">Dernier numéro</p><strong id="last-color">Aucun tour noté</strong><small id="last-meta"></small></div>
+       </div>
+       <button type="button" id="spin-undo"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg>Annuler le dernier</button>
+      </div>
+      <div class="board-wrap" id="board-wrap">
+       <div class="board-hint"><span>Clique sur le numéro sorti</span><span class="cooldown" id="cooldown" aria-live="polite"></span></div>
+       <div id="board" role="group" aria-label="Tapis de roulette : clique sur le numéro sorti"></div>
+      </div>
+      <p class="err" id="spin-err" role="alert"></p>
+      <div id="recent" class="recent" aria-label="Derniers numéros, du plus récent au plus ancien"></div>
+
+      <div class="card hist-card">
+       <div class="hist-head">
+        <div><h2>Historique</h2><p class="mute small" id="count"></p></div>
+        <div class="hist-tools">
+         <div class="seg seg-sm" role="group" aria-label="Filtrer l'historique" id="hist-filter">
+          <button type="button" data-f="all" aria-pressed="true">Tout</button>
+          <button type="button" data-f="hit" aria-pressed="false">Couleur juste</button>
+          <button type="button" data-f="miss" aria-pressed="false">Couleur ratée</button>
+         </div>
+         <button type="button" id="csv" class="quiet"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>CSV</button>
+        </div>
+       </div>
+       <div class="hist-scroll" id="hist-scroll" tabindex="0" role="region" aria-label="Historique des tours">
+        <table class="htable">
+         <thead><tr><th scope="col">Tour</th><th scope="col">Heure</th><th scope="col">Numéro</th><th scope="col">Couleur</th><th scope="col">Couleur prédite avant</th><th scope="col">Numéro prédit avant</th><th scope="col">Noté par</th></tr></thead>
+         <tbody id="hist-body"></tbody>
+        </table>
+       </div>
+       <p class="hint" id="hist-note">La colonne « prédite avant » montre ce que le site affichait juste avant que le numéro tombe.</p>
+      </div>
+     </div>
+
+     <aside class="play-side" aria-label="Prédiction et statistiques">
+      <div class="panel">
+       <h2>Prochain tour</h2>
+       <p class="label">Couleur probable</p>
+       <div class="pick"><span id="pick-color" class="pick-name"></span><span id="pick-color-p" class="pick-p"></span></div>
+       <div class="bars" id="color-bars"></div>
+       <p id="basis" class="basis"></p>
+       <p class="label">Numéro probable</p>
+       <div class="pick"><span id="pick-num" class="chip xl none">–</span><span id="pick-num-p" class="pick-p"></span></div>
+       <ol id="top" class="lst row-lst"></ol>
+      </div>
+
+      <div class="card side">
+       <h2>Justesse des prédictions</h2>
+       <div class="kpis mini" id="kpis"></div>
+       <p id="miss-note" class="verdict info"></p>
+      </div>
+
+      <div class="card side">
+       <h2>Stratégies testées</h2>
+       <p id="edge" class="verdict"></p>
+       <ul id="experts" class="experts"></ul>
+       <details class="more">
+        <summary>Stratégies pour le numéro</summary>
+        <ul id="num-experts" class="experts"></ul>
+       </details>
+      </div>
+
+      <div class="card side">
+       <h2>Les séries</h2>
+       <p id="streak-verdict" class="verdict"></p>
+       <table class="compact">
+        <thead><tr><th>Série</th><th>Cas</th><th>La couleur change</th><th>Verdict</th></tr></thead>
+        <tbody id="streaks"></tbody>
+       </table>
+       <p class="hint">Le trait blanc marque 47,4 %, la chance réelle de changer de couleur.</p>
+      </div>
+
+      <div class="card side">
+       <h2>Les numéros</h2>
+       <p id="fairness" class="verdict"></p>
+       <p class="label">Les plus sortis</p>
+       <ul id="hot" class="chips-lst"></ul>
+       <p class="label">Absents depuis longtemps</p>
+       <ul id="cold" class="chips-lst"></ul>
+       <p class="hint">Un numéro « en retard » n'a pas plus de chances de sortir.</p>
+      </div>
+
+      <details class="card side more">
+       <summary>Comment la prédiction est calculée</summary>
+       <div class="facts one">
+        <div><h3>Plusieurs stratégies</h3><p>Le site essaie plusieurs façons de prévoir le tour suivant : hasard pur, couleur dominante, tendance récente, changement après une série, ce qui suit une couleur ou une paire de couleurs. Pour le numéro : numéros les plus sortis, sortis récemment, secteur de la roue.</p></div>
+        <div><h3>Elles sont notées sur cette table</h3><p>Chaque stratégie est rejouée tour par tour, sans connaître le tour suivant. Celles qui ont le mieux prévu les derniers tours de cette table prennent plus de poids. La prédiction affichée est leur moyenne pondérée.</p></div>
+        <div><h3>Ce qu'on peut en attendre</h3><p>Sur une roulette équitable, aucune méthode ne fait mieux que 47,4 % pour la couleur et 2,6 % pour le numéro : le poids reste alors sur « Hasard pur ». Si le jeu a un vrai biais, la stratégie qui le suit gagne du poids et la prédiction s'améliore.</p></div>
+       </div>
+      </details>
+     </aside>
+    </div>
+   </section>
+
+   <section id="panel-params" role="tabpanel" aria-labelledby="tab-params" hidden>
+    <div class="settings">
+     <div id="share-card" class="card wide" hidden>
+      <h2>Code de partage</h2>
+      <p class="mute" id="share-text">Donne ce code aux personnes qui doivent rejoindre la table. Elles le tapent dans « Rejoindre », en haut de la page.</p>
+      <div class="code-box">
+       <span class="share-code" id="share-code"></span>
+       <button type="button" id="copy-code">Copier le code</button>
+       <button type="button" id="copy-link">Copier le lien</button>
+       <button type="button" id="new-code" class="quiet">Nouveau code</button>
+      </div>
+     </div>
+
+     <form id="name-form" class="card" autocomplete="off">
+      <h2>Nom et emplacement</h2>
+      <label for="name-input">Nom de la table</label>
+      <input id="name-input" maxlength="40">
+      <label for="spot-select">Emplacement dans le casino</label>
+      <select id="spot-select"></select>
+      <p class="mt"><button type="submit" class="gold">Enregistrer</button></p>
+     </form>
+
+     <div class="card" id="vis-card">
+      <h2>Partage</h2>
+      <fieldset class="choices" id="vis-choices"><legend class="sr-only">Partage de la table</legend></fieldset>
+      <p class="hint" id="vis-note"></p>
+     </div>
+
+     <div class="card" id="members-card">
+      <h2>Membres</h2>
+      <ul id="members" class="people"></ul>
+     </div>
+
+     <div id="readonly" class="card" hidden>
+      <h2>Cette table</h2>
+      <p>Seul le propriétaire, <strong id="ro-owner"></strong>, peut modifier les paramètres de la table.</p>
+      <div id="leave-box" hidden>
+       <button type="button" id="leave-btn" class="danger">Quitter la table</button>
+      </div>
+     </div>
+
+     <div id="delete-box" class="card danger-zone" hidden>
+      <h2>Zone sensible</h2>
+      <p class="mute">Ces actions ne peuvent pas être annulées.</p>
+      <div class="row">
+       <button type="button" id="clear-btn" class="danger">Effacer tous les tours</button>
+       <button type="button" id="delete-btn" class="danger">Supprimer la table</button>
+      </div>
+     </div>
+    </div>
+   </section>
+  </div>
+ </main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

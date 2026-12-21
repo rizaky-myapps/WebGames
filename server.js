@@ -11,7 +11,10 @@
  *   ADMIN_USER        nom du compte admin créé au premier démarrage (admin par défaut)
  *   ADMIN_PASSWORD    son mot de passe (sinon un mot de passe est généré et affiché)
  *   COOKIE_SECURE     mettre 1 si le site est servi en HTTPS
- *   SPIN_COOLDOWN_MS  délai entre deux numéros sur une même table (5000 par défaut)
+ *   CONFIG_FILE       fichier des réglages (./config.json par défaut)
+ *
+ * Les autres réglages (délai entre deux numéros, taille de l'historique, limites…) sont dans
+ * config.json, modifiable depuis la page « Réglages » du compte admin.
  *
  * node server.js --reset-admin   donne un nouveau mot de passe provisoire au compte admin
  */
@@ -20,6 +23,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
+const C = require('./lib/config');
 const P = require('./lib/predict');
 const store = require('./lib/store');
 const A = require('./lib/auth');
@@ -31,15 +36,15 @@ const HOST = process.env.HOST || '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const VIEWS_DIR = path.join(__dirname, 'views');
-const COOLDOWN_MS = Number.isFinite(Number(process.env.SPIN_COOLDOWN_MS)) && process.env.SPIN_COOLDOWN_MS !== ''
-  ? Math.max(0, Number(process.env.SPIN_COOLDOWN_MS)) : 5000;
-const MAX_SPINS = 50000;
-const MAX_TABLES_PER_USER = 50;
+const CONFIG_FILE = path.resolve(process.env.CONFIG_FILE || path.join(__dirname, 'config.json'));
 const MAX_SPOTS = 200;
-const MAX_MEMBERS = 100;
 const MAX_BODY = 16 * 1024;
-const MAX_AVATAR = 512 * 1024;
-const MAX_PLAN = 8 * 1024 * 1024;
+
+// Réglages modifiables (config.json) : toujours relus, pour suivre les changements sans redémarrer.
+const cfg = () => C.get();
+const cooldownMs = () => Math.round(cfg().tables.spinCooldownSeconds * 1000);
+const maxAvatar = () => cfg().uploads.avatarMaxKB * 1024;
+const maxPlan = () => Math.round(cfg().uploads.planMaxMB * 1024 * 1024);
 
 const db = () => store.db();
 const newId = () => crypto.randomBytes(8).toString('hex');
@@ -101,9 +106,17 @@ const SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 };
 
+// Les grosses réponses (historique d'une table) sont compressées quand le navigateur l'accepte.
 function send(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
-  res.end(body === undefined ? '' : JSON.stringify(body));
+  const text = body === undefined ? '' : JSON.stringify(body);
+  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding', ...SECURITY_HEADERS };
+  if (text.length > 2048 && /\bgzip\b/.test(String(res.req?.headers['accept-encoding'] || ''))) {
+    const buf = zlib.gzipSync(text, { level: 6 });
+    res.writeHead(status, { ...headers, 'Content-Encoding': 'gzip', 'Content-Length': buf.length });
+    return res.end(buf);
+  }
+  res.writeHead(status, headers);
+  res.end(text);
 }
 
 function redirect(res, location, status = 302) {
@@ -201,7 +214,11 @@ function changed(t) {
   live.tableChanged(t);
 }
 
-const tableView = (t, user) => X.view(t, user, ctx, COOLDOWN_MS);
+const tableView = (t, user) => X.view(t, user, ctx, {
+  cooldownMs: cooldownMs(),
+  historySize: cfg().tables.historySize,
+  prediction: cfg().prediction
+});
 
 function mapView(me) {
   const bySpot = new Map(spots().map(s => [s.id, []]));
@@ -239,7 +256,7 @@ const freeNumber = () => { let n = 1; while (spots().some(s => s.number === n)) 
 
 function joinTarget(code, me) {
   const key = 'join:' + me.id;
-  if (A.blocked(key)) fail(429, 'Trop de codes faux. Réessaie dans 15 minutes.');
+  if (A.blocked(key, cfg().security.joinAttempts)) fail(429, `Trop de codes faux. Réessaie dans ${cfg().security.blockMinutes} minutes.`);
   const c = normalizeCode(code);
   const t = c.length === 8 ? db().tables.find(x => x.code === c && x.visibility === 'code') : null;
   if (!t) { A.noteFailure(key); fail(404, 'Code inconnu, ou cette table n\'est plus partagée par code.'); }
@@ -267,7 +284,7 @@ async function api(req, res, url) {
 
   if (p === '/api/login' && method === 'POST') {
     const ip = req.socket.remoteAddress || '?';
-    if (A.blocked(ip)) fail(429, 'Trop d\'essais. Réessaie dans 15 minutes.');
+    if (A.blocked(ip)) fail(429, `Trop d'essais. Réessaie dans ${cfg().security.blockMinutes} minutes.`);
     const { username, password } = await readJson(req);
     const user = findByName(username);
     const ok = user ? A.checkPassword(user, password ?? '') : (A.checkPassword(A.DUMMY, 'x'), false);
@@ -287,7 +304,7 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true });
   }
 
-  if (p === '/api/me' && method === 'GET') return send(res, 200, { user: publicUser(me) });
+  if (p === '/api/me' && method === 'GET') return send(res, 200, { user: publicUser(me), site: cfg().site });
 
   if (p === '/api/me/password' && method === 'POST') {
     const { current, password } = await readJson(req);
@@ -322,7 +339,7 @@ async function api(req, res, url) {
 
   if (p === '/api/me/avatar') {
     if (method === 'PUT') {
-      const { type, buf } = await readImage(req, MAX_AVATAR);
+      const { type, buf } = await readImage(req, maxAvatar());
       if (me.avatar) store.removeMedia(mediaName('avatar-' + me.id, me.avatar.type));
       store.writeMedia(mediaName('avatar-' + me.id, type), buf);
       me.avatar = { type, v: Date.now() };
@@ -398,6 +415,20 @@ async function api(req, res, url) {
     }
   }
 
+  /* ---- réglages du site (admin) ---- */
+
+  if (p === '/api/config') {
+    if (!isAdmin) fail(403, 'Réservé à l\'administrateur.');
+    if (method === 'GET') return send(res, 200, { values: cfg(), defaults: C.defaults(), schema: C.schema(), file: path.basename(CONFIG_FILE) });
+    if (method === 'PUT') {
+      const body = await readJson(req);
+      const r = C.update(body.values);
+      if (r.errors) fail(400, Object.values(r.errors)[0], { fields: r.errors });
+      return send(res, 200, { values: cfg() });
+    }
+    fail(405, 'Méthode non autorisée.');
+  }
+
   /* ---- plan du casino ---- */
 
   if (p === '/api/map' && method === 'GET') return send(res, 200, mapView(me));
@@ -407,7 +438,7 @@ async function api(req, res, url) {
   if (p === '/api/map/image') {
     const old = db().map.image;
     if (method === 'PUT') {
-      const { type, buf } = await readImage(req, MAX_PLAN);
+      const { type, buf } = await readImage(req, maxPlan());
       if (old) store.removeMedia(mediaName('plan', old.type));
       store.writeMedia(mediaName('plan', type), buf);
       db().map.image = { type, v: Date.now() };
@@ -470,7 +501,7 @@ async function api(req, res, url) {
       const body = await readJson(req);
       const spot = spotOf(typeof body.spot === 'string' ? body.spot : null);
       if (!spot) fail(400, 'Choisis l\'emplacement de la table sur le plan du casino.');
-      if (db().tables.filter(t => t.owner === me.id).length >= MAX_TABLES_PER_USER) fail(400, 'Tu as atteint le nombre maximum de tables.');
+      if (db().tables.filter(t => t.owner === me.id).length >= cfg().tables.maxTablesPerUser) fail(400, 'Tu as atteint le nombre maximum de tables.');
       const visibility = X.VISIBILITIES.includes(body.visibility) ? body.visibility : 'private';
       const t = {
         id: newId(), name: cleanName(body.name, `Table n°${spot.number}`), owner: me.id, spot: spot.id,
@@ -494,7 +525,7 @@ async function api(req, res, url) {
       const { code } = await readJson(req);
       const t = joinTarget(code, me);
       if (!X.canView(t, me)) {
-        if (t.members.length >= MAX_MEMBERS) fail(400, 'Cette table a atteint le nombre maximum de membres.');
+        if (t.members.length >= cfg().tables.maxMembers) fail(400, 'Cette table a atteint le nombre maximum de membres.');
         t.members.push({ uid: me.id, joinedAt: now() });
         changed(t);
       }
@@ -536,6 +567,7 @@ async function api(req, res, url) {
       if (method === 'DELETE') {
         needManage();
         db().tables = db().tables.filter(x => x !== t);
+        X.forget(t.id);
         store.save();
         live.tableDeleted(t.id);
         return send(res, 200, { ok: true });
@@ -547,12 +579,13 @@ async function api(req, res, url) {
         const body = await readJson(req);
         const n = P.parseNumber(body.n);
         if (n === null) fail(400, 'Numéro invalide : 0, 00 ou un nombre de 1 à 36.');
-        // Délai commun à toute la table : un seul numéro toutes les 5 secondes, quelle que soit la personne.
-        const wait = (t.lastAddAt || 0) + COOLDOWN_MS - Date.now();
+        // Délai commun à toute la table (5 secondes par défaut), quelle que soit la personne.
+        const wait = (t.lastAddAt || 0) + cooldownMs() - Date.now();
         if (wait > 0) fail(429, `Un numéro vient d'être noté. Attends ${Math.ceil(wait / 1000)} s.`, { retryIn: wait });
-        if (t.spins.length >= MAX_SPINS) fail(400, 'Cette table est pleine : crée une nouvelle table.');
-        const pred = P.snapshot(t.spins.map(s => s.n));
-        t.spins.push({ n, at: now(), by: me.id, pc: pred.pc, pn: pred.pn });
+        if (t.spins.length >= cfg().tables.maxSpins) fail(400, 'Cette table est pleine : crée une nouvelle table.');
+        // La prédiction affichée juste avant ce tour est enregistrée avec lui (historique, justesse).
+        const pred = P.snapshotOf(X.analysisOf(t, cfg().prediction));
+        t.spins.push({ n, at: now(), by: me.id, ...pred });
         t.lastAddAt = Date.now();
         changed(t);
         return send(res, 201, tableView(t, me));
@@ -616,11 +649,25 @@ function sendFile(req, res, file, status = 200) {
   });
 }
 
+const escapeHtml = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+// Nom du site : le dernier mot est écrit en doré.
+function brandHtml(name) {
+  const words = name.split(' ');
+  const lastWord = words.pop();
+  return (words.length ? escapeHtml(words.join(' ')) + ' ' : '') + `<b>${escapeHtml(lastWord)}</b>`;
+}
+
 const sendPage = (req, res, name, status = 200) => {
-  fs.readFile(path.join(VIEWS_DIR, name + '.html'), (err, data) => {
+  fs.readFile(path.join(VIEWS_DIR, name + '.html'), 'utf8', (err, data) => {
     if (err) { res.writeHead(500); return res.end('Erreur'); }
+    const site = cfg().site;
+    const html = data
+      .replace(/\{\{BRAND\}\}/g, brandHtml(site.name))
+      .replace(/\{\{SITE\}\}/g, escapeHtml(site.name))
+      .replace(/\{\{CASINO\}\}/g, escapeHtml(site.casino));
     res.writeHead(status, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
-    res.end(req.method === 'HEAD' ? undefined : data);
+    res.end(req.method === 'HEAD' ? undefined : html);
   });
 };
 
@@ -680,6 +727,7 @@ function servePages(req, res, url) {
     [/^\/tables\/([a-f0-9]{16})\/(statistiques|parametres)$/, 'old-tab'],
     [/^\/rejoindre(\/[A-Za-z0-9-]{1,20})?$/, 'join'],
     [/^\/utilisateurs$/, 'users'],
+    [/^\/reglages$/, 'settings'],
     [/^\/compte$/, 'account']
   ];
   const route = routes.find(([re]) => re.test(p));
@@ -688,7 +736,7 @@ function servePages(req, res, url) {
   if (!me) return redirect(res, '/connexion' + (p === '/' ? '' : '?suite=' + encodeURIComponent(p)));
   if (me.mustChange && p !== '/compte') return redirect(res, '/compte');
   if (p === '/') return redirect(res, '/casino');
-  if (route[1] === 'users' && me.role !== 'admin') return redirect(res, '/casino');
+  if ((route[1] === 'users' || route[1] === 'settings') && me.role !== 'admin') return redirect(res, '/casino');
 
   const tm = p.match(/^\/tables\/([a-f0-9]{16})/);
   if (tm) {
@@ -715,6 +763,8 @@ function handler(req, res) {
 }
 
 function resetAdmin() {
+  C.load(CONFIG_FILE);
+  C.stop();
   store.load(DATA_DIR);
   const admin = findAdmin();
   if (!admin) { ensureAdmin(); return; }
@@ -724,7 +774,14 @@ function resetAdmin() {
   console.log(`Nouveau mot de passe provisoire pour « ${admin.username} » : ${password}`);
 }
 
+let configWatched = false;
+
 function start(port = PORT, host = HOST) {
+  C.load(CONFIG_FILE);
+  if (!configWatched) {
+    configWatched = true;
+    C.onChange(values => live.configChanged({ site: values.site, cooldownMs: cooldownMs() }));
+  }
   store.load(DATA_DIR);
   ensureAdmin();
   live.init({ userOf: findUser, tableOf: getTable, canView: X.canView, avatarOf: avatarUrl });
@@ -733,7 +790,7 @@ function start(port = PORT, host = HOST) {
     const a = server.address();
     console.log(`Casino prêt sur http://${host === '0.0.0.0' ? 'localhost' : host}:${a.port}`);
   });
-  server.on('close', () => live.closeAll());
+  server.on('close', () => { live.closeAll(); C.stop(); });
   return server;
 }
 

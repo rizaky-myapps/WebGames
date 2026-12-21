@@ -9,8 +9,12 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'casino-test-'));
 process.env.DATA_DIR = dataDir;
 process.env.ADMIN_USER = 'admin';
 process.env.ADMIN_PASSWORD = 'motdepasse-admin';
-process.env.SPIN_COOLDOWN_MS = '400';
+// Réglages de test : délai court entre deux numéros (0,4 s) pour ne pas ralentir les tests.
+const configFile = path.join(dataDir, 'config.json');
+fs.writeFileSync(configFile, JSON.stringify({ tables: { spinCooldownSeconds: 0.4 } }));
+process.env.CONFIG_FILE = configFile;
 const { start, flush, closeStreams } = require('../server');
+const config = require('../lib/config');
 
 let server, base;
 
@@ -220,7 +224,7 @@ test('tables : création depuis un emplacement, privée, avec code, publique', a
   assert.strictEqual((await alice('/api/tables/' + loose)).data.table.spot, null);
 });
 
-test('délai de 5 secondes entre deux numéros sur une table', async () => {
+test('délai entre deux numéros sur une table (config.json)', async () => {
   const id = (await alice('/api/tables', 'POST', { spot: spot1.id, visibility: 'public' })).data.table.id;
   let r = await alice(`/api/tables/${id}/spins`, 'POST', { n: 5 });
   assert.strictEqual(r.status, 201);
@@ -239,6 +243,74 @@ test('délai de 5 secondes entre deux numéros sur une table', async () => {
   r = await bob(`/api/tables/${id}/spins`, 'POST', { n: 9 });
   assert.strictEqual(r.status, 201);
   assert.deepStrictEqual(r.data.spins.map(s => s.n), [8, 9]);
+});
+
+test('historique précis : prédiction enregistrée avant chaque tour', async () => {
+  const id = (await alice('/api/tables', 'POST', { spot: spot1.id, visibility: 'public' })).data.table.id;
+  let r = await alice(`/api/tables/${id}/spins`, 'POST', { n: 32 });
+  await sleep(420);
+  r = await bob(`/api/tables/${id}/spins`, 'POST', { n: '00' });
+  assert.strictEqual(r.status, 201);
+  const [a, b] = r.data.spins;
+  assert.deepStrictEqual([a.i, a.n, b.i, b.n], [1, 32, 2, 37]);
+  for (const s of [a, b]) {
+    assert.ok(['r', 'n', 'v'].includes(s.pc));
+    assert.ok(Math.abs(s.pr.r + s.pr.n + s.pr.v - 1) < 0.001, 'chances de couleur enregistrées');
+    assert.ok(Number.isInteger(s.pn) && s.pnp > 0 && s.pnp < 1);
+  }
+  // Premier tour : aucune donnée, la prédiction était celle d'une roulette équitable.
+  assert.ok(Math.abs(a.pr.r - 18 / 38) < 0.001);
+  assert.strictEqual(r.data.names[a.by], 'alice');
+  assert.strictEqual(b.by, r.data.me.id);
+  assert.strictEqual(r.data.accuracy.cases, 2);
+  assert.ok(Array.isArray(r.data.analysis.experts) && r.data.analysis.experts.length >= 4);
+  assert.ok(['none', 'likely', 'strong'].includes(r.data.analysis.edge.color.level));
+});
+
+test('réglages : config.json modifiable par l\'admin', async () => {
+  assert.strictEqual((await alice('/api/config')).status, 403);
+  assert.strictEqual((await alice('/api/config', 'PUT', { values: { tables: { spinCooldownSeconds: 0 } } })).status, 403);
+  let r = await admin('/api/config');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.data.values.tables.spinCooldownSeconds, 0.4);
+  assert.strictEqual(r.data.values.tables.historySize, 1000, 'valeur par défaut pour ce qui manque dans le fichier');
+  assert.ok(r.data.schema.some(s => s.key === 'tables' && s.fields.some(f => f.key === 'spinCooldownSeconds')));
+
+  // Valeur hors limites : refusée, rien n'est changé
+  r = await admin('/api/config', 'PUT', { values: { tables: { spinCooldownSeconds: 999 } } });
+  assert.strictEqual(r.status, 400);
+  assert.ok(r.data.fields['tables.spinCooldownSeconds']);
+  assert.strictEqual(JSON.parse(fs.readFileSync(configFile, 'utf8')).tables.spinCooldownSeconds, 0.4);
+
+  // Changement en direct : les pages ouvertes sont prévenues
+  const stream = await openStream(alice);
+  r = await admin('/api/config', 'PUT', { values: { site: { name: 'Mon Casino' }, tables: { spinCooldownSeconds: 0, historySize: 60 } } });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual((await stream.next('config')).data.site.name, 'Mon Casino');
+  stream.close();
+  const saved = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+  assert.strictEqual(saved.site.name, 'Mon Casino');
+  assert.strictEqual(saved.tables.historySize, 60);
+  assert.ok((await alice('/casino')).text.includes('Mon <b>Casino</b>'));
+  assert.strictEqual((await alice('/api/me')).data.site.name, 'Mon Casino');
+
+  // Sans délai et avec un historique de 60 tours
+  const id = (await alice('/api/tables', 'POST', { spot: spot2.id, visibility: 'private' })).data.table.id;
+  for (let i = 0; i < 65; i++) assert.strictEqual((await alice(`/api/tables/${id}/spins`, 'POST', { n: i % 37 })).status, 201);
+  r = await alice('/api/tables/' + id);
+  assert.strictEqual(r.data.spins.length, 60);
+  assert.strictEqual(r.data.spins[0].i, 6);
+  assert.strictEqual(r.data.analysis.total, 65, 'les calculs utilisent tous les tours');
+  assert.strictEqual(r.headers.get('content-encoding'), 'gzip', 'grosse réponse compressée');
+
+  // Fichier modifié à la main : relu sans redémarrer
+  fs.writeFileSync(configFile, JSON.stringify({ ...saved, tables: { ...saved.tables, spinCooldownSeconds: 0.4 }, site: { name: 'Casino Roulette', casino: 'Los Santos' } }, null, 2));
+  config.reload();
+  assert.strictEqual((await admin('/api/config')).data.values.tables.spinCooldownSeconds, 0.4);
+  assert.ok((await alice('/casino')).text.includes('Casino <b>Roulette</b>'));
+
+  assert.strictEqual((await admin('/reglages')).status, 200);
+  assert.strictEqual((await alice('/reglages')).status, 302, 'réservé à l\'admin');
 });
 
 test('profil : pseudo et photo', async () => {

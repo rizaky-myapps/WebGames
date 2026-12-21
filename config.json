@@ -1,0 +1,27 @@
+{
+  "site": {
+    "name": "Casino Roulette",
+    "casino": "Los Santos"
+  },
+  "tables": {
+    "spinCooldownSeconds": 5,
+    "historySize": 1000,
+    "maxSpins": 50000,
+    "maxTablesPerUser": 50,
+    "maxMembers": 100
+  },
+  "prediction": {
+    "memory": 300,
+    "recentWindow": 50
+  },
+  "security": {
+    "sessionDays": 7,
+    "loginAttempts": 8,
+    "joinAttempts": 8,
+    "blockMinutes": 15
+  },
+  "uploads": {
+    "planMaxMB": 8,
+    "avatarMaxKB": 512
+  }
+}

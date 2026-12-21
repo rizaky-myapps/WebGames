@@ -1,9 +1,9 @@
-// Page d'une table : trois onglets dans la même page (Jeu, Statistiques, Paramètres),
+// Page d'une table : deux onglets dans la même page (« Jeu et statistiques », « Paramètres »),
 // pour passer de l'un à l'autre instantanément.
 
 import {
-  $, h, api, toast, startPage, icon, avatar, chip, visBadge, spotBadge, confirmButton, copyText,
-  lab, col, NAME, NB, ZZ, VIS, pc, nf, plural, time, formatCode
+  $, h, api, toast, startPage, icon, avatar, chip, visBadge, spotBadge, confirmButton, copyText, siteInfo,
+  lab, col, NAME, NB, ZZ, VIS, pc, nf, plural, time, clock, day, formatCode
 } from './common.js';
 
 const id = location.pathname.split('/')[2];
@@ -13,7 +13,7 @@ let connected = false;
 
 /* ================================================================ onglets */
 
-const TABS = ['jeu', 'stats', 'params'];
+const TABS = ['jeu', 'params'];
 
 function selectTab(key, focus = false) {
   if (!TABS.includes(key)) key = 'jeu';
@@ -48,7 +48,7 @@ selectTab(saved || 'jeu');
 
 function renderHead() {
   const t = view.table;
-  document.title = `${t.name} · Casino`;
+  document.title = `${t.name} · ${siteInfo().name}`;
   let share;
   if (t.visibility === 'private') share = 'Visible par toi seul';
   else if (t.visibility === 'code') share = t.members ? `${plural(t.members, 'membre')} avec le code` : 'Personne n\'a encore rejoint';
@@ -63,7 +63,7 @@ function renderHead() {
       h('span', { id: 'live', class: 'live ' + (connected ? 'on' : 'off'), text: connected ? 'En direct' : 'Connexion…' })));
 }
 
-/* ================================================================ jeu */
+/* ================================================================ tapis */
 
 // Tapis : 00 et 0 à gauche (en haut sur téléphone), puis 3 rangées de 12.
 // Un numéro s'ajoute seulement au clic de la souris (ou au toucher) : le clavier, et
@@ -132,17 +132,19 @@ $('spin-undo').addEventListener('click', async () => {
   catch (err) { $('spin-err').textContent = err.message; }
 });
 
-function renderGame() {
-  const { spins, analysis: a, accuracy } = view;
+const byName = s => (!s.by ? '—' : s.by === view.me.id ? 'toi' : view.names[s.by] || 'compte supprimé');
+const dot = c => h('span', { class: 'dot ' + c, 'aria-hidden': 'true' });
+const mark = (ok, label) => h('span', { class: 'mark ' + (ok ? 'ok' : 'bad'), title: label, 'aria-label': label, text: ok ? '✓' : '✗' });
 
+function renderBoard() {
+  const { spins, analysis: a } = view;
   const last = spins[spins.length - 1];
   const lastChip = last ? chip(last.n, 'xl') : h('span', { class: 'chip xl none', text: '–' });
   lastChip.id = 'last-chip';
   $('last-chip').replaceWith(lastChip);
   $('last-color').textContent = last ? `${lab(last.n)} · ${NAME[col(last.n)]}` : 'Aucun tour noté';
-  $('last-meta').textContent = last ? `ajouté par ${last.mine ? 'toi' : last.by}, ${time(last.at)}` : 'Clique sur le premier numéro sorti.';
-  $('spin-undo').disabled = !last || (!last.mine && !view.me.canManage);
-  $('count').textContent = a.total > spins.length ? `${spins.length} derniers sur ${a.total} tours` : `${plural(a.total, 'tour')} noté${a.total > 1 ? 's' : ''}`;
+  $('last-meta').textContent = last ? `tour n°${last.i}, ajouté par ${byName(last)} à ${clock(last.at)}` : 'Clique sur le premier numéro sorti.';
+  $('spin-undo').disabled = !last || (last.by !== view.me.id && !view.me.canManage);
   startCooldown(view.cooldown, view.cooldownMs);
 
   for (const [n, btn] of boardButtons) {
@@ -150,10 +152,99 @@ function renderGame() {
     btn.classList.toggle('last', a.last === n);
     btn.title = `${lab(n)} : sorti ${a.counts[n]} fois · prochain tour ${pc(a.numberProb[n], 2)}`;
   }
+  $('recent').replaceChildren(...spins.slice(-20).reverse().map((s, i) =>
+    h('span', { class: i ? '' : 'now', title: `Tour n°${s.i} · ${lab(s.n)} · ${clock(s.at)}` }, chip(s.n))));
+}
 
-  $('hist').replaceChildren(...spins.slice(-60).reverse().map(s =>
-    h('li', { title: `${lab(s.n)}, ajouté par ${s.mine ? 'toi' : s.by}, ${time(s.at)}` }, chip(s.n))));
+/* ================================================================ historique */
 
+let histFilter = 'all';
+let histKey = '';
+
+for (const b of $('hist-filter').querySelectorAll('button')) {
+  b.addEventListener('click', () => {
+    histFilter = b.dataset.f;
+    for (const x of $('hist-filter').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+    renderHistory(true);
+  });
+}
+
+function colorCell(s) {
+  if (!s.pc) return h('td', { class: 'mute', text: '—' });
+  const ok = s.pc === col(s.n);
+  const p = s.pr ? s.pr[s.pc] : null;
+  return h('td', { class: 'pred' },
+    dot(s.pc), h('span', { text: NAME[s.pc] }), p != null ? h('small', { text: pc(p) }) : null,
+    mark(ok, ok ? 'Couleur juste' : 'Couleur ratée'));
+}
+
+function numberCell(s) {
+  if (s.pn == null) return h('td', { class: 'mute', text: '—' });
+  const ok = s.pn === s.n;
+  return h('td', { class: 'pred' },
+    chip(s.pn, 'sm'), s.pnp != null ? h('small', { text: pc(s.pnp, 1) }) : null,
+    mark(ok, ok ? 'Numéro juste' : 'Numéro raté'));
+}
+
+function renderHistory(force = false) {
+  const { spins, analysis: a } = view;
+  const lastSpin = spins[spins.length - 1];
+  const key = `${spins.length}:${lastSpin?.i}:${lastSpin?.at}:${histFilter}`;
+  if (!force && key === histKey) return;
+  histKey = key;
+
+  $('count').textContent = !a.total ? 'Aucun tour noté.'
+    : a.total > spins.length ? `Les ${spins.length} derniers tours sur ${a.total} (réglage de l'administrateur).`
+      : `${plural(a.total, 'tour')} noté${a.total > 1 ? 's' : ''}.`;
+
+  const keep = s => histFilter === 'all' || !s.pc || (histFilter === 'hit') === (s.pc === col(s.n));
+  const rows = document.createDocumentFragment();
+  let shown = 0;
+  for (let k = spins.length - 1; k >= 0; k--) {
+    const s = spins[k];
+    if (!keep(s) || (histFilter !== 'all' && !s.pc)) continue;
+    shown++;
+    const c = col(s.n);
+    rows.append(h('tr', { class: k === spins.length - 1 ? 'newest' : null },
+      h('td', { class: 'num', text: String(s.i) }),
+      h('td', { title: `${day(s.at)} ${clock(s.at)}`, text: clock(s.at) }),
+      h('td', {}, chip(s.n, 'sm')),
+      h('td', {}, dot(c), NAME[c]),
+      colorCell(s),
+      numberCell(s),
+      h('td', { class: 'who', text: byName(s) })));
+  }
+  if (!shown) {
+    rows.append(h('tr', {}, h('td', { colspan: '7', class: 'empty', text: a.total ? 'Aucun tour pour ce filtre.' : 'Les tours apparaîtront ici, avec la prédiction faite juste avant chacun.' })));
+  }
+  $('hist-body').replaceChildren(rows);
+  $('csv').disabled = !spins.length;
+}
+
+$('csv').addEventListener('click', () => {
+  const num = x => (x == null ? '' : String(x).replace('.', ','));
+  const lines = [['tour', 'date', 'heure', 'numero', 'couleur', 'couleur_predite', 'proba_rouge', 'proba_noir', 'proba_vert', 'couleur_juste', 'numero_predit', 'proba_numero', 'numero_juste', 'note_par'].join(';')];
+  for (const s of view.spins) {
+    lines.push([
+      s.i, day(s.at), clock(s.at), lab(s.n), NAME[col(s.n)],
+      s.pc ? NAME[s.pc] : '', num(s.pr?.r), num(s.pr?.n), num(s.pr?.v), s.pc ? (s.pc === col(s.n) ? 'oui' : 'non') : '',
+      s.pn == null ? '' : lab(s.pn), num(s.pnp), s.pn == null ? '' : (s.pn === s.n ? 'oui' : 'non'), byName(s)
+    ].map(v => /[;"\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(';'));
+  }
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `${view.table.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'table'} - historique.csv` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+
+/* ================================================================ prédiction */
+
+const odds = score => Math.round(Math.exp(score));
+
+function renderPrediction() {
+  const a = view.analysis;
   const pick = a.colorPick;
   $('pick-color').textContent = NAME[pick];
   $('pick-color').className = 'pick-name ' + pick;
@@ -164,14 +255,13 @@ function renderGame() {
       h('span', { class: 'track' }, h('span', { class: 'fill ' + c, style: { width: (a.colorProb[c] * 100).toFixed(2) + '%' } })),
       h('b', { text: pc(a.colorProb[c]) }))));
 
-  const b = a.basis;
+  const run = a.current && a.current.color !== 'v' ? ` Série en cours : ${a.current.length} × ${NAME[a.current.color].toLowerCase()}.` : '';
   let basis;
-  if (b.kind === 'none') basis = 'Aucun tour noté : la prédiction donne les chances réelles de la roulette.';
-  else if (b.kind === 'green') basis = 'Le dernier numéro est vert : pas de série rouge ou noire en cours. La prédiction utilise la part de rouge et de noir sur toute la table.';
-  else {
-    const len = b.length >= 6 ? '6 fois ou plus' : `${b.length} fois`;
-    basis = `Série en cours : ${b.length} fois ${NAME[b.color].toLowerCase()}. Sur cette table, ${b.cases} cas après une série de ${len} la même couleur`
-      + (b.cases < 30 ? ' : pas encore assez pour s\'éloigner beaucoup des chances réelles.' : '.');
+  if (a.basis.kind === 'none') basis = 'Aucun tour noté : la prédiction donne les chances réelles de la roulette.';
+  else if (a.edge.color.level === 'none') {
+    basis = 'Aucune stratégie ne prévoit mieux que le hasard sur cette table pour l\'instant : la prédiction reste proche des chances réelles, les petits écarts ne sont pas un avantage.' + run;
+  } else {
+    basis = `La prédiction suit surtout « ${a.basis.label} » (${pc(a.basis.weight, 0)} du poids), qui prévoit mieux que le hasard sur les derniers tours de cette table.` + run;
   }
   $('basis').textContent = basis;
 
@@ -181,87 +271,114 @@ function renderGame() {
   $('pick-num').replaceWith(best);
   $('pick-num-p').textContent = pc(top[0].p, 2);
   $('top').replaceChildren(...top.slice(1).map(t => h('li', {}, chip(t.n), h('b', { text: pc(t.p, 2) }))));
-
-  $('accuracy').textContent = accuracy.cases
-    ? `Prédictions justes sur cette table : couleur ${pc(accuracy.color / accuracy.cases)} (${accuracy.color} sur ${accuracy.cases}), numéro ${pc(accuracy.number / accuracy.cases)} (${accuracy.number} sur ${accuracy.cases}). Au hasard : environ 47 % et 2,6 %.`
-    : 'Le taux de réussite des prédictions apparaîtra dès les premiers tours.';
 }
 
 /* ================================================================ statistiques */
 
 const FAIR_CHANGE = 18 / 38;
-const HEADS = ['Série', 'Cas notés', 'La couleur change', 'Même couleur', 'Vert', 'Verdict'];
 
 function renderStats() {
-  const { analysis: a, accuracy } = view;
+  const { analysis: a, accuracy: acc } = view;
 
   const kpis = [
-    ['Tours notés', String(a.total), a.total ? '' : 'Note des tours dans l\'onglet Jeu.'],
-    ['Couleur prédite juste', accuracy.cases ? pc(accuracy.color / accuracy.cases) : '—', accuracy.cases ? `${accuracy.color} sur ${accuracy.cases} · hasard ≈ 47 %` : 'Pas encore de prédiction'],
-    ['Numéro prédit juste', accuracy.cases ? pc(accuracy.number / accuracy.cases) : '—', accuracy.cases ? `${accuracy.number} sur ${accuracy.cases} · hasard ≈ 2,6 %` : ''],
-    ['Plus longue série', a.longest ? `${a.longest.length} × ${NAME[a.longest.color].toLowerCase()}` : '—', a.current ? `En cours : ${a.current.length} × ${NAME[a.current.color].toLowerCase()}` : '']
+    ['Couleur juste', acc.cases ? pc(acc.color / acc.cases) : '—', acc.cases ? `${acc.color}/${acc.cases} · hasard 47,4\u202f%` : 'Dès le premier tour'],
+    ['Numéro juste', acc.cases ? pc(acc.number / acc.cases) : '—', acc.cases ? `${acc.number}/${acc.cases} · hasard 2,6\u202f%` : ''],
+    ['Couleurs ratées d\'affilée', acc.cases ? String(acc.missRun) : '—', acc.cases ? `record : ${acc.worstMissRun}` : ''],
+    ['Tours notés', String(a.total), a.longest ? `série record : ${a.longest.length}\u00a0×\u00a0${NAME[a.longest.color].toLowerCase()}` : '']
   ];
   $('kpis').replaceChildren(...kpis.map(([label, value, sub]) =>
     h('div', { class: 'kpi' }, h('span', { class: 'k', text: label }), h('span', { class: 'big', text: value }), sub ? h('small', { text: sub }) : null)));
 
+  const note = $('miss-note');
+  if (acc.worstMissRun >= 3) {
+    const rare = acc.worstChance < 0.05;
+    note.className = 'verdict ' + (rare ? 'warn' : 'info');
+    note.textContent = `Record : ${acc.worstMissRun} couleurs ratées d'affilée sur ${acc.cases} prédictions. Avec une roulette équitable, la chance de voir une série aussi longue en ${acc.cases} tours est de ${pc(acc.worstChance, 0)} : `
+      + (rare ? 'c\'est rare, la table a peut-être un biais (ou beaucoup de malchance).' : 'c\'est normal.')
+      + ` En moyenne, 7 erreurs d'affilée arrivent une fois tous les ${acc.everyMisses} tours.`;
+  } else {
+    note.className = 'verdict info';
+    note.textContent = `Même la meilleure couleur rate plus d'une fois sur deux (52,6 %) : des séries d'erreurs sont normales. En moyenne, 7 erreurs d'affilée arrivent une fois tous les ${acc.everyMisses} tours.`;
+  }
+
+  // Stratégies
+  const e = a.edge.color, el = $('edge');
+  if (!a.total) {
+    el.className = 'verdict info';
+    el.textContent = 'Les stratégies seront testées dès les premiers tours notés.';
+  } else if (e.level === 'none') {
+    el.className = 'verdict ok';
+    el.textContent = 'Aucun avantage détecté : sur les derniers tours, aucune stratégie ne prévoit la couleur mieux que le hasard. C\'est ce qu\'on attend d\'une roulette équitable.';
+  } else {
+    const lead = a.experts.find(x => x.key === a.basis.lead);
+    el.className = 'verdict warn';
+    el.textContent = `${e.level === 'strong' ? 'Avantage net' : 'Avantage probable'} : « ${lead.label} » prévoit mieux que le hasard sur les derniers tours (environ ${odds(e.score)} contre 1). ${e.level === 'strong' ? '' : 'À confirmer avec plus de tours.'}`;
+  }
+  const expertList = (list, chance) => {
+    const sorted = list.slice().sort((x, y) => y.weight - x.weight);
+    return sorted.map((x, i) => h('li', { class: 'expert' + (i === 0 && a.total ? ' lead' : ''), title: x.desc },
+      h('div', { class: 'ex-top' }, h('strong', { text: x.label }), h('b', { text: pc(x.weight, 0) })),
+      h('span', { class: 'wbar' }, h('i', { style: { width: (x.weight * 100).toFixed(1) + '%' } })),
+      h('small', { text: x.cases ? `Juste ${pc(x.rate, 1)} (${x.hits}/${x.cases}) · hasard ${chance}` : x.desc }),
+      x.cases ? h('small', { class: 'desc', text: x.desc }) : null));
+  };
+  $('experts').replaceChildren(...expertList(a.experts, '47,4\u202f%'));
+  $('num-experts').replaceChildren(...expertList(a.numberExperts, '2,6\u202f%'));
+
+  // Séries
   $('streaks').replaceChildren(...a.streaks.map(s => {
     let tag;
-    if (s.cases < 30) tag = h('span', { class: 'tag', text: 'Pas assez de cas' });
-    else if (!s.significant) tag = h('span', { class: 'tag flat', text: 'Comme le hasard' });
-    else if (s.z > 0) tag = h('span', { class: 'tag up', text: 'Change plus souvent' });
-    else tag = h('span', { class: 'tag down', text: 'Change moins souvent' });
-    const cells = [
-      `Après ${plural(s.length, 'tour')}${s.orMore ? ' ou plus' : ''} de la même couleur`,
-      String(s.cases),
-      h('span', {},
+    if (s.cases < 30) tag = h('span', { class: 'tag', text: 'Peu de cas' });
+    else if (!s.significant) tag = h('span', { class: 'tag flat', text: 'Hasard' });
+    else if (s.z > 0) tag = h('span', { class: 'tag up', text: 'Change +' });
+    else tag = h('span', { class: 'tag down', text: 'Change −' });
+    return h('tr', {},
+      h('td', { 'data-l': 'Série', title: `Après ${plural(s.length, 'tour')}${s.orMore ? ' ou plus' : ''} de la même couleur`, text: `${s.length}${s.orMore ? '+' : ''}` }),
+      h('td', { 'data-l': 'Cas', text: String(s.cases) }),
+      h('td', { 'data-l': 'La couleur change' },
         h('span', { class: 'mb' },
           h('i', { style: { width: ((s.otherRate ?? 0) * 100).toFixed(1) + '%' } }),
           h('u', { style: { left: (FAIR_CHANGE * 100).toFixed(1) + '%' } })),
-        s.otherRate == null ? '—' : pc(s.otherRate)),
-      s.sameRate == null ? '—' : pc(s.sameRate),
-      s.greenRate == null ? '—' : pc(s.greenRate),
-      tag
-    ];
-    return h('tr', {}, ...cells.map((c, i) => h('td', { 'data-l': HEADS[i] }, c)));
+        s.otherRate == null ? '—' : pc(s.otherRate, 0)),
+      h('td', { 'data-l': 'Verdict' }, tag));
   }));
-
   const enough = a.streaks.filter(s => s.cases >= 30);
   const up = a.streaks.filter(s => s.length >= 2 && s.significant && s.z > 0);
   const v = $('streak-verdict');
   if (up.length) {
     v.className = 'verdict warn';
-    v.textContent = `Sur cette table, la couleur change plus souvent que le hasard après une série de ${up.map(s => s.length + (s.orMore ? ' ou plus' : '')).join(', ')}. La prédiction en tient compte.`;
+    v.textContent = `Ici, la couleur change plus souvent que le hasard après une série de ${up.map(s => s.length + (s.orMore ? ' ou plus' : '')).join(', ')}. La stratégie « Changement après une série » en profite.`;
   } else if (enough.length >= 2) {
     v.className = 'verdict ok';
-    v.textContent = 'Pour l\'instant, rien ne montre que les séries changent les chances sur cette table : après une série, la couleur change à peu près 47 % du temps, comme sur une roulette équitable.';
+    v.textContent = 'Rien ne montre que les séries changent les chances : après une série, la couleur change à peu près 47 % du temps, comme sur une roulette équitable.';
   } else {
     v.className = 'verdict info';
-    v.textContent = 'Il faut encore des tours pour savoir si les séries influencent la couleur suivante (au moins 30 cas par longueur de série).';
+    v.textContent = 'Il faut encore des tours pour juger l\'effet des séries (au moins 30 cas par longueur).';
   }
 
-  const f = a.fairness, el = $('fairness');
+  // Numéros
+  const f = a.fairness, fe = $('fairness');
   if (!f.ready) {
-    el.className = 'verdict info';
-    el.textContent = `Pas encore assez de tours pour juger les numéros : il en faut ${f.needed}, encore ${f.missing}.`;
+    fe.className = 'verdict info';
+    fe.textContent = `Pas encore assez de tours pour juger les numéros : il en faut ${f.needed}, encore ${f.missing}.`;
   } else if (f.p >= 0.01) {
-    el.className = 'verdict ok';
-    el.textContent = `Les numéros sortent comme sur une roulette équitable (test du khi², p = ${nf(f.p, 2)}). Aucun numéro n'a vraiment plus de chances qu'un autre.`;
+    fe.className = 'verdict ok';
+    fe.textContent = `Les numéros sortent comme sur une roulette équitable (test du khi², p = ${nf(f.p, 2)}).`;
   } else {
-    el.className = 'verdict warn';
-    el.textContent = `Écart inhabituel : certains numéros sortent plus que le hasard ne l'explique d'habitude (p ${f.p < 0.001 ? '< 0,001' : '= ' + nf(f.p, 3)}). Continue à noter pour confirmer.`;
+    fe.className = 'verdict warn';
+    fe.textContent = `Écart inhabituel : certains numéros sortent plus que le hasard ne l'explique d'habitude (p ${f.p < 0.001 ? '< 0,001' : '= ' + nf(f.p, 3)}).`;
   }
-
   const idx = [...Array(NB).keys()];
-  const hot = idx.filter(n => a.counts[n]).sort((x, y) => a.counts[y] - a.counts[x]).slice(0, 6);
+  const hot = idx.filter(n => a.counts[n]).sort((x, y) => a.counts[y] - a.counts[x]).slice(0, 8);
   $('hot').replaceChildren(...(hot.length
-    ? hot.map(n => h('li', {}, chip(n), h('span', { text: `${a.counts[n]} fois` })))
+    ? hot.map(n => h('li', {}, chip(n, 'sm'), h('span', { text: '×' + a.counts[n] })))
     : [h('li', { class: 'mute', text: 'Rien noté pour l\'instant.' })]));
   const gap = n => (a.gaps[n] == null ? Infinity : a.gaps[n]);
-  const cold = a.total ? idx.slice().sort((x, y) => gap(y) - gap(x)).slice(0, 6) : [];
+  const cold = a.total ? idx.slice().sort((x, y) => gap(y) - gap(x)).slice(0, 8) : [];
   $('cold').replaceChildren(...(cold.length
     ? cold.map(n => {
       const g = gap(n);
-      return h('li', {}, chip(n), h('span', { text: g === Infinity ? 'jamais sorti' : g === 0 ? 'sorti au dernier tour' : 'absent depuis ' + plural(g, 'tour') }));
+      return h('li', { title: g === Infinity ? 'Jamais sorti' : `Absent depuis ${plural(g, 'tour')}` }, chip(n, 'sm'), h('span', { text: g === Infinity ? 'jamais' : String(g) }));
     })
     : [h('li', { class: 'mute', text: 'Rien noté pour l\'instant.' })]));
 }
@@ -388,17 +505,19 @@ function renderParams() {
 function apply(v) {
   view = v;
   renderHead();
-  renderGame();
+  renderBoard();
+  renderHistory();
+  renderPrediction();
   renderStats();
   renderParams();
 }
 
 let busy = false;
-async function refresh() {
+async function refresh(force = false) {
   if (busy || !view) return;
   busy = true;
   try {
-    const d = await api(`/api/tables/${id}?rev=${view.table.rev}`);
+    const d = await api(`/api/tables/${id}` + (force ? '' : `?rev=${view.table.rev}`));
     if (!d.unchanged) apply(d);
   } catch (err) {
     if (err.status === 404) gone('revoked');
@@ -414,6 +533,8 @@ const ctx = await startPage({
   active: 'tables',
   tableId: id,
   update: d => { if (view && d.rev !== view.table.rev) refresh(); },
+  // L'admin a changé les réglages (délai, taille de l'historique, prédiction) : on recharge.
+  config: () => refresh(true),
   gone,
   status: on => {
     connected = on;

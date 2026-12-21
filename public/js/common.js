@@ -10,6 +10,8 @@ export const nf = (x, d) => x.toLocaleString('fr-FR', { minimumFractionDigits: d
 export const pc = (x, d = 1) => nf(x * 100, d) + '\u202f%';
 export const plural = (k, w) => `${k} ${w}${k > 1 ? 's' : ''}`;
 export const time = iso => new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+export const clock = iso => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+export const day = iso => new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
 export const $ = id => document.getElementById(id);
 export const formatCode = c => (c ? c.slice(0, 4) + '-' + c.slice(4) : '');
 
@@ -63,6 +65,8 @@ const ICONS = {
   back: 'M19 12H5M12 19l-7-7 7-7',
   pin: 'M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12zM12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5',
   undo: 'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
+  gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+  download: 'M12 3v12M7 10l5 5 5-5M4 21h16',
   close: 'M6 6l12 12M18 6L6 18'
 };
 
@@ -243,11 +247,22 @@ export function openJoin(prefill = '') {
 
 /* ------------------------------------------------------------ en-tête */
 
+let site = { name: 'Casino Roulette', casino: 'Los Santos' };
+
+// Nom du site (réglable par l'admin) : le dernier mot en doré.
+function brand() {
+  const words = site.name.split(' ');
+  const last = words.pop();
+  return h('span', {}, words.length ? words.join(' ') + ' ' : '', h('b', { text: last }));
+}
+
 function renderHeader(me, active) {
+  const admin = me.role === 'admin';
   const links = [
     ['casino', '/casino', 'map', 'Plan du casino'],
     ['tables', '/tables', 'list', 'Tables'],
-    me.role === 'admin' ? ['users', '/utilisateurs', 'users', 'Utilisateurs'] : null,
+    admin ? ['users', '/utilisateurs', 'users', 'Utilisateurs'] : null,
+    admin ? ['settings', '/reglages', 'gear', 'Réglages'] : null,
     ['account', '/compte', 'user', 'Mon compte']
   ].filter(Boolean);
   const logout = h('button', { type: 'button', class: 'quiet icon-btn', title: 'Déconnexion', 'aria-label': 'Déconnexion' }, icon('logout'));
@@ -258,7 +273,7 @@ function renderHeader(me, active) {
   const join = h('button', { type: 'button', class: 'ghost', onclick: () => openJoin(), title: 'Rejoindre une table avec un code' },
     icon('join'), h('span', { class: 'join-label', text: 'Rejoindre' }));
   $('site-header').replaceChildren(h('div', { class: 'hdr-in' },
-    h('a', { class: 'brand', href: '/casino' }, h('img', { src: '/img/logo.svg', alt: '', width: 34, height: 34 }), h('span', {}, 'Casino ', h('b', { text: 'Roulette' }))),
+    h('a', { class: 'brand', href: '/casino' }, h('img', { src: '/img/logo.svg', alt: '', width: 34, height: 34 }), brand()),
     h('nav', { class: 'nav', 'aria-label': 'Menu principal' },
       ...links.map(([key, href, ic, text]) => h('a', { href, 'aria-current': key === active ? 'page' : null }, icon(ic), text))),
     h('div', { class: 'hdr-right' },
@@ -303,6 +318,10 @@ function openStream(tableId, handlers) {
     on('revoked', () => handlers.gone?.('revoked'));
     on('deleted', () => handlers.gone?.('deleted'));
     on('logout', () => { location.href = '/connexion'; });
+    on('config', d => {
+      if (d.site) { site = d.site; if (currentUser) renderHeader(currentUser, activeTab); }
+      handlers.config?.(d);
+    });
     es.onopen = () => handlers.status?.(true);
     es.onerror = () => {
       handlers.status?.(false);
@@ -320,20 +339,24 @@ function openStream(tableId, handlers) {
 /* ------------------------------------------------------------ démarrage d'une page */
 
 let activeTab = null;
+let currentUser = null;
 
 // Après un changement de pseudo ou de photo : l'en-tête suit sans recharger la page.
-export const updateHeader = user => renderHeader(user, activeTab);
+export const updateHeader = user => { currentUser = user; renderHeader(user, activeTab); };
+export const siteInfo = () => site;
 
 // Affiche l'en-tête et la liste des personnes en ligne, ouvre le flux temps réel.
-export async function startPage({ active, tableId = null, update, gone, status, map } = {}) {
+export async function startPage({ active, tableId = null, update, gone, status, map, config } = {}) {
   const d = await api('/api/me');
   activeTab = active;
+  currentUser = d.user;
+  if (d.site) site = d.site;
   renderHeader(d.user, active);
   if (d.user.mustChange) {
     const box = $('online');
     if (box) box.replaceChildren(h('h2', {}, 'En ligne'), h('p', { class: 'none', text: 'Choisis ton mot de passe pour voir qui est en ligne.' }));
   } else {
-    openStream(tableId, { update, gone, status, map });
+    openStream(tableId, { update, gone, status, map, config });
   }
   return d;
 }
